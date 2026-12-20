@@ -122,4 +122,59 @@ final class ChannelRouterClient
             'intent' => null,
         ];
     }
+
+    public static function lookupCompany(array $cfg, string $nip, string $country = 'PL'): array
+    {
+        $routerUrl = rtrim((string)($cfg['router_api_url'] ?? ''), '/');
+        $secret = (string)($cfg['channel_secret'] ?? '');
+        if ($routerUrl === '' || $secret === '' || !extension_loaded('curl')) {
+            throw new \RuntimeException('Brak skonfigurowanego połączenia z centralnym routerem api.prototypowanie.pl.', 503);
+        }
+        $url = $routerUrl . '/api.php?op=company/lookup';
+        $parts = parse_url($url);
+        $host = strtolower((string)($parts['host'] ?? ''));
+        $isLoop = in_array($host, ['127.0.0.1', 'localhost', '::1'], true);
+        if (!$isLoop && ($parts['scheme'] ?? '') !== 'https') {
+            throw new \RuntimeException('Wymagany adres HTTPS routera firm.', 503);
+        }
+        $raw = json_encode([
+            'nip' => trim($nip),
+            'country' => strtoupper(trim($country)) ?: 'PL',
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}';
+        $ts = (string)time();
+        $sig = self::sign($ts, $raw, $secret);
+        $ch = curl_init($url);
+        if ($ch === false) {
+            throw new \RuntimeException('Nie można zainicjalizować zapytania cURL.', 503);
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $raw,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT => 7,
+            CURLOPT_PROTOCOLS => $isLoop ? (CURLPROTO_HTTP | CURLPROTO_HTTPS) : CURLPROTO_HTTPS,
+            CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+            CURLOPT_SSL_VERIFYHOST => $isLoop ? 0 : 2,
+            CURLOPT_SSL_VERIFYPEER => !$isLoop,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json; charset=utf-8',
+                'Accept: application/json',
+                'X-Channel-Id: ' . (string)$cfg['channel_id'],
+                'X-Router-Timestamp: ' . $ts,
+                'X-Router-Signature: ' . $sig,
+            ],
+        ]);
+        $resp = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        $decoded = is_string($resp) ? json_decode($resp, true) : null;
+        if ($code >= 200 && $code < 300 && is_array($decoded) && !empty($decoded['ok'])) {
+            return $decoded;
+        }
+        $err = (is_array($decoded) && !empty($decoded['error']))
+            ? (string)$decoded['error']
+            : ('Błąd wyszukiwania danych firmy (HTTP ' . $code . ').');
+        throw new \RuntimeException($err, ($code >= 400 && $code < 600) ? $code : 502);
+    }
 }

@@ -64,6 +64,19 @@ try {
     if ($op === 'plans' && $method === 'GET') {
         $sendJson(200, ['ok' => true, 'plans' => ChannelConfig::plans()]);
     }
+    if ($op === 'company/lookup') {
+        $body = [];
+        if ($method === 'POST') {
+            $raw = (string)file_get_contents('php://input', false, null, 0, 8192);
+            $decoded = json_decode($raw, true);
+            $body = is_array($decoded) ? $decoded : [];
+        } elseif ($method !== 'GET') {
+            $sendJson(405, ['ok' => false, 'error' => 'Wymagana metoda GET lub POST.']);
+        }
+        $nip = trim((string)($body['nip'] ?? $body['vat'] ?? $_GET['nip'] ?? $_GET['vat'] ?? ''));
+        $cc = trim((string)($body['country'] ?? $_GET['country'] ?? 'PL'));
+        $sendJson(200, ChannelRouterClient::lookupCompany($cfg, $nip, $cc));
+    }
     if ($op === 'route') {
         $raw = $method === 'POST' ? (string)file_get_contents('php://input', false, null, 0, 16384) : '';
         $body = $method === 'POST' ? (json_decode($raw, true) ?: []) : $_GET;
@@ -118,6 +131,8 @@ try {
             'buyer_email' => $actor['email'],
             'buyer_country' => $cc,
             'buyer_vat_id' => $vatId,
+            'buyer_name' => trim((string)($body['buyer_name'] ?? '')),
+            'buyer_address' => trim((string)($body['buyer_address'] ?? '')),
         ]);
         $order = $store->createOrder($actor, $selected, $body + ['external_order_id' => $extId], $routed);
         $sendJson(200, ['ok' => true, 'order' => $order, 'routing' => $routed]);

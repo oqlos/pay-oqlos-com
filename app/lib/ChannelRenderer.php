@@ -77,7 +77,16 @@ HTML;
     .sub { color:var(--muted); font-size:0.9rem; margin-bottom:12px; }
     label { display:block; font-size:0.84rem; color:var(--muted); margin:10px 0 4px; }
     input, select { width:100%; background:#0B1020; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:9px 11px; }
-    .btn { display:inline-flex; padding:10px 16px; border-radius:9px; border:1px solid transparent; background:linear-gradient(135deg,#38BDF8,#2563EB); color:#fff; font-weight:600; cursor:pointer; margin-top:14px; }
+    .row2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    @media (max-width:720px) { .row2 { grid-template-columns:1fr; } }
+    .vat-row { display:flex; gap:8px; align-items:stretch; }
+    .vat-row input { flex:1; min-width:0; }
+    .status-note { margin-top:8px; padding:8px 10px; border-radius:8px; font-size:0.82rem; border:1px solid var(--border); background:#0B1020; color:var(--muted); }
+    .status-note.ok { color:var(--ok); border-color:rgba(52,211,153,.4); }
+    .status-note.err { color:#fecaca; border-color:rgba(248,113,113,.4); }
+    .status-note.loading { color:var(--acc); border-color:rgba(56,189,248,.4); }
+    .btn { display:inline-flex; align-items:center; justify-content:center; padding:10px 16px; border-radius:9px; border:1px solid transparent; background:linear-gradient(135deg,#38BDF8,#2563EB); color:#fff; font-weight:600; cursor:pointer; margin-top:14px; }
+    .btn-sm { margin-top:0; padding:8px 12px; font-size:0.84rem; white-space:nowrap; }
     .btn-ghost { background:#0d1429; border-color:var(--border); color:var(--text); }
     .mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:0.82rem; }
   </style>
@@ -93,9 +102,54 @@ HTML;
       <p class="sub">Kanał przekazuje intencję płatności z Twoim krajem rozliczeniowym do centralnego routera <strong>api.prototypowanie.pl</strong>.</p>
       <form id="chForm">
         <label>Plan</label><select id="planSel"></select>
-        <label>Kraj rozliczeniowy (wybór operatora wg lokalizacji)</label>
-        <select id="ccSel"><option value="PL">PL — Polska (Przelewy24/Tpay/PayU/Stripe)</option><option value="DE">DE — Niemcy (EU Stripe/PayPal)</option><option value="US">US — USA (Global Stripe/PayPal)</option></select>
-        <label>NIP / VAT-UE (opcjonalnie)</label><input id="vatIn" placeholder="np. 5250001009 lub DE123456789">
+        <div class="row2">
+          <div>
+            <label for="vatIn">NIP / VAT-UE (autouzupełnianie)</label>
+            <div class="vat-row">
+              <input id="vatIn" placeholder="np. 5252344078, IE6388047V, DE123456789">
+              <button id="lookupVatBtn" class="btn btn-ghost btn-sm" type="button">Pobierz dane firmy</button>
+            </div>
+          </div>
+          <div>
+            <label for="ccSel">Kraj rozliczeniowy (operator wg lokalizacji)</label>
+            <select id="ccSel">
+              <option value="PL">PL — Polska (VAT 23%)</option>
+              <option value="DE">DE — Niemcy (UE)</option>
+              <option value="CZ">CZ — Czechy (UE)</option>
+              <option value="SK">SK — Słowacja (UE)</option>
+              <option value="LT">LT — Litwa (UE)</option>
+              <option value="NL">NL — Holandia (UE)</option>
+              <option value="FR">FR — Francja (UE)</option>
+              <option value="IE">IE — Irlandia (UE)</option>
+              <option value="AT">AT — Austria (UE)</option>
+              <option value="BE">BE — Belgia (UE)</option>
+              <option value="BG">BG — Bułgaria (UE)</option>
+              <option value="HR">HR — Chorwacja (UE)</option>
+              <option value="CY">CY — Cypr (UE)</option>
+              <option value="DK">DK — Dania (UE)</option>
+              <option value="EE">EE — Estonia (UE)</option>
+              <option value="FI">FI — Finlandia (UE)</option>
+              <option value="GR">GR — Grecja (UE)</option>
+              <option value="ES">ES — Hiszpania (UE)</option>
+              <option value="LU">LU — Luksemburg (UE)</option>
+              <option value="LV">LV — Łotwa (UE)</option>
+              <option value="MT">MT — Malta (UE)</option>
+              <option value="PT">PT — Portugalia (UE)</option>
+              <option value="RO">RO — Rumunia (UE)</option>
+              <option value="SI">SI — Słowenia (UE)</option>
+              <option value="SE">SE — Szwecja (UE)</option>
+              <option value="HU">HU — Węgry (UE)</option>
+              <option value="IT">IT — Włochy (UE)</option>
+              <option value="GB">GB — Wielka Brytania (Eksport 0%)</option>
+              <option value="CH">CH — Szwajcaria (Eksport 0%)</option>
+              <option value="NO">NO — Norwegia (Eksport 0%)</option>
+              <option value="US">US — USA (Global 0%)</option>
+            </select>
+          </div>
+        </div>
+        <div id="vatStatus" class="status-note" aria-live="polite">Wpisz NIP lub VAT-UE, aby pobrać dane firmy z centralnego routera api.prototypowanie.pl.</div>
+        <label for="nameIn">Nazwa firmy / nabywcy</label><input id="nameIn" placeholder="Firma Sp. z o.o.">
+        <label for="addrIn">Adres rozliczeniowy</label><input id="addrIn" placeholder="ul. Przykładowa 1, 00-001 Warszawa">
         <button class="btn" type="submit">Utwórz przekierowaną sesję płatności</button>
       </form>
       <pre id="chOut" class="mono" style="margin-top:12px;"></pre>
@@ -111,9 +165,68 @@ HTML;
       var ORDERS = {$ordersJson};
       var CSRF = {$csrfJson};
       var sel = document.getElementById('planSel');
+      var vatIn = document.getElementById('vatIn');
+      var ccSel = document.getElementById('ccSel');
+      var nameIn = document.getElementById('nameIn');
+      var addrIn = document.getElementById('addrIn');
+      var lookupBtn = document.getElementById('lookupVatBtn');
+      var vatStatus = document.getElementById('vatStatus');
+      var vatTimer = null;
+      var lastKey = '';
+
       sel.innerHTML = PLANS.map(function (p) {
         return '<option value="' + p.id + '">' + p.name + ' (' + (p.net_minor/100).toFixed(2) + ' ' + p.currency + ' / ' + p.interval + ')</option>';
       }).join('');
+      function setVatStatus(cls, text) {
+        if (!vatStatus) return;
+        vatStatus.className = 'status-note' + (cls ? (' ' + cls) : '');
+        vatStatus.textContent = text;
+      }
+      function cleanVat(v) {
+        return String(v || '').trim().replace(/^(NIP|VAT)\s*:\s*/i, '').replace(/[\s.-]+/g, '').toUpperCase();
+      }
+      function readyVat(v) {
+        return /^\d{10}$/.test(v) || /^[A-Z]{2}[A-Z0-9]{6,14}$/.test(v);
+      }
+      async function runLookup(force) {
+        var c = cleanVat(vatIn.value);
+        if (!c) return;
+        if (!force && !readyVat(c)) return;
+        var cc = (ccSel.value || 'PL').toUpperCase();
+        var key = c + '|' + cc;
+        if (!force && key === lastKey) return;
+        lastKey = key;
+        if (lookupBtn) lookupBtn.disabled = true;
+        setVatStatus('loading', 'Sprawdzam dane firmy w routerze api.prototypowanie.pl...');
+        try {
+          var res = await fetch('/api.php?op=company/lookup&nip=' + encodeURIComponent(c) + '&country=' + encodeURIComponent(cc), { headers: { 'X-Pay-Channel': '1' } });
+          var data = await res.json();
+          if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || ('Błąd HTTP ' + res.status));
+          var comp = data.company || {};
+          if (comp.country && ccSel.querySelector('option[value="' + comp.country + '"]')) ccSel.value = comp.country;
+          if (comp.name) nameIn.value = comp.name;
+          if (comp.address) addrIn.value = comp.address;
+          var pref = (comp.country === 'PL' && comp.nip) ? comp.nip : (comp.vat_id || comp.nip || c);
+          if (cleanVat(vatIn.value) === c) vatIn.value = pref;
+          setVatStatus('ok', 'Pobrano: ' + (comp.name || pref) + (comp.source ? ' [' + comp.source + ']' : ''));
+        } catch (e) {
+          setVatStatus('err', e.message || 'Nie udało się pobrać danych firmy.');
+        } finally {
+          if (lookupBtn) lookupBtn.disabled = false;
+        }
+      }
+      vatIn.addEventListener('input', function () {
+        clearTimeout(vatTimer);
+        var c = cleanVat(vatIn.value);
+        if (readyVat(c)) vatTimer = setTimeout(function () { runLookup(false); }, 550);
+      });
+      vatIn.addEventListener('blur', function () {
+        if (readyVat(cleanVat(vatIn.value))) runLookup(false);
+      });
+      vatIn.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); runLookup(true); }
+      });
+      if (lookupBtn) lookupBtn.addEventListener('click', function () { runLookup(true); });
       function renderOrders() {
         var box = document.getElementById('ordersBox');
         if (!ORDERS.length) { box.innerHTML = '<p class="sub">Brak zamówień w tym kanale.</p>'; return; }
@@ -131,8 +244,10 @@ HTML;
           headers: { 'Content-Type': 'application/json', 'X-Pay-Channel': '1', 'X-CSRF': CSRF },
           body: JSON.stringify({
             plan_id: sel.value,
-            buyer_country: document.getElementById('ccSel').value,
-            buyer_vat_id: document.getElementById('vatIn').value
+            buyer_country: ccSel.value,
+            buyer_vat_id: vatIn.value,
+            buyer_name: nameIn.value,
+            buyer_address: addrIn.value
           })
         });
         var data = await res.json();

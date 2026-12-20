@@ -29,6 +29,8 @@ try {
     $cfg = ChannelConfig::load();
     $gateHtml = ChannelRenderer::renderLoginGate($cfg);
     assertCh(str_contains($gateHtml, '/api.php?op=auth/login'), 'login gate links to PersonAuth');
+    $portalHtml = ChannelRenderer::renderPortal($cfg, ['email' => 'buyer@example.pl'], ChannelConfig::plans(), [], 'csrf');
+    assertCh(str_contains($portalHtml, 'id="lookupVatBtn"') && str_contains($portalHtml, 'id="vatStatus"') && str_contains($portalHtml, 'id="nameIn"') && str_contains($portalHtml, 'id="addrIn"') && str_contains($portalHtml, 'IE — Irlandia'), 'portal UI includes VAT autocomplete and full EU countries');
 
     // 2. Geo fallback routing rules (PL / DE VAT-UE / US)
     $pl = ChannelRouterClient::localGeoFallback('PL', 'subscription', 'PLN', '5250001009');
@@ -52,6 +54,7 @@ try {
         'db_path' => $routerDbFile,
         'routing_rules_file' => $routerRepo . '/config/routing.rules.json',
         'channels_registry_file' => $routerRepo . '/config/channels.registry.json',
+        'company_db_path' => $tmp . '/router-company.sqlite',
         'channels' => [ChannelConfig::CHANNEL_ID => ['secret' => $secret, 'domain' => ChannelConfig::DOMAIN]],
         'providers' => ['bank_transfer' => ['enabled' => true], 'sandbox' => ['enabled' => true]],
     ], true) . ";\n");
@@ -93,6 +96,9 @@ try {
         @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=plans", false, $ctx401);
         assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=plans returns 401');
 
+        @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=company/lookup&nip=5252344078", false, $ctx401);
+        assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=company/lookup returns 401');
+
         @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=auth/login", false, $ctx401);
         $loc = '';
         foreach ($http_response_header ?? [] as $hdr) {
@@ -120,6 +126,14 @@ try {
             'buyer_country' => 'PL',
         ]);
         assertCh($routed['routing_source'] === 'api.prototypowanie.pl' && !empty($routed['intent']['id']), 'channel routed intent to api.prototypowanie.pl');
+
+        $badNipErr = 0;
+        try {
+            ChannelRouterClient::lookupCompany($loadedCfg, '1234567890', 'PL');
+        } catch (\RuntimeException $e) {
+            $badNipErr = $e->getCode();
+        }
+        assertCh($badNipErr === 422, 'invalid NIP rejected with 422 from central router');
     } finally {
         if ($pidC > 0) shell_exec("kill {$pidC} 2>/dev/null || true");
         if ($pidR > 0) shell_exec("kill {$pidR} 2>/dev/null || true");
