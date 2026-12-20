@@ -1,0 +1,124 @@
+<?php
+// SPDX-License-Identifier: Apache-2.0
+declare(strict_types=1);
+
+namespace Onitok\Channel;
+
+/**
+ * Client forwarding geo-routing and payment/subscription intents to api.prototypowanie.pl.
+ */
+final class ChannelRouterClient
+{
+    private const EU_COUNTRIES = [
+        'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR',
+        'DE', 'GR', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL',
+        'PT', 'RO', 'SK', 'SI', 'ES', 'SE',
+    ];
+
+    public static function sign(string $ts, string $raw, string $secret): string
+    {
+        return hash_hmac('sha256', $ts . '.' . $raw, $secret);
+    }
+
+    public static function localGeoFallback(string $country, string $mode, string $currency, string $vatId): array
+    {
+        $cc = strtoupper(trim($country)) ?: 'PL';
+        $normMode = $mode === 'subscription' ? 'subscription' : 'payment';
+        $cleanVat = strtoupper((string)preg_replace('/[\s-]+/', '', trim($vatId)));
+        if ($cc === 'PL') {
+            $region = 'PL';
+            $vatBps = 2300;
+            $vatRule = 'PL VAT 23%';
+            $order = $normMode === 'subscription'
+                ? ['stripe', 'przelewy24', 'tpay', 'payu', 'bank_transfer', 'sandbox']
+                : ['przelewy24', 'tpay', 'payu', 'stripe', 'bank_transfer', 'sandbox'];
+        } elseif (in_array($cc, self::EU_COUNTRIES, true)) {
+            $region = 'EU';
+            $hasVat = preg_match('/^[A-Z]{2}[A-Z0-9]{6,14}$/', $cleanVat) === 1;
+            $vatBps = $hasVat ? 0 : 2300;
+            $vatRule = $hasVat ? 'EU Reverse Charge 0% (VAT-UE)' : 'EU bez aktywnego VAT-UE (23%)';
+            $order = ['stripe', 'paypal', 'bank_transfer', 'sandbox'];
+        } else {
+            $region = 'GLOBAL';
+            $vatBps = 0;
+            $vatRule = 'Eksport usług poza UE (0%)';
+            $order = ['stripe', 'paypal', 'bank_transfer', 'sandbox'];
+        }
+        return [
+            'routing_version' => 'prototypowanie.pay-router/local-fallback',
+            'routing_source' => 'local-geo-fallback',
+            'country' => $cc,
+            'region' => $region,
+            'mode' => $normMode,
+            'billing_entity' => [
+                'id' => $region === 'PL' ? 'prototypowanie-pl' : ($region === 'EU' ? 'prototypowanie-pl-eu' : 'prototypowanie-pl-global'),
+                'legal_name' => 'prototypowanie.pl',
+                'country' => 'PL',
+            ],
+            'currency' => strtoupper($currency ?: 'PLN'),
+            'vat_bps' => $vatBps,
+            'vat_rule' => $vatRule,
+            'provider_order' => $order,
+            'selected_provider' => 'bank_transfer',
+        ];
+    }
+
+    public static function resolveAndCreateIntent(array $cfg, array $payload): array
+    {
+        $routerUrl = rtrim((string)($cfg['router_api_url'] ?? ''), '/');
+        $secret = (string)($cfg['channel_secret'] ?? '');
+        $cc = (string)($payload['buyer_country'] ?? 'PL');
+        $mode = (string)($payload['mode'] ?? 'payment');
+        $curr = (string)($payload['currency'] ?? 'PLN');
+        $vatId = (string)($payload['buyer_vat_id'] ?? '');
+
+        if ($routerUrl !== '' && $secret !== '' && extension_loaded('curl')) {
+            $url = $routerUrl . '/api.php?op=intents/create';
+            $parts = parse_url($url);
+            $host = strtolower((string)($parts['host'] ?? ''));
+            $isLoop = in_array($host, ['127.0.0.1', 'localhost', '::1'], true);
+            if ($isLoop || ($parts['scheme'] ?? '') === 'https') {
+                $raw = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}';
+                $ts = (string)time();
+                $sig = self::sign($ts, $raw, $secret);
+                $ch = curl_init($url);
+                if ($ch !== false) {
+                    curl_setopt_array($ch, [
+                        CURLOPT_POST => true,
+                        CURLOPT_POSTFIELDS => $raw,
+                        CURLOPT_RETURNTRANSFER => true,
+                        CURLOPT_CONNECTTIMEOUT => 3,
+                        CURLOPT_TIMEOUT => 6,
+                        CURLOPT_PROTOCOLS => $isLoop ? (CURLPROTO_HTTP | CURLPROTO_HTTPS) : CURLPROTO_HTTPS,
+                        CURLOPT_SSL_VERIFYHOST => $isLoop ? 0 : 2,
+                        CURLOPT_SSL_VERIFYPEER => !$isLoop,
+                        CURLOPT_HTTPHEADER => [
+                            'Content-Type: application/json; charset=utf-8',
+                            'X-Channel-Id: ' . (string)$cfg['channel_id'],
+                            'X-Router-Timestamp: ' . $ts,
+                            'X-Router-Signature: ' . $sig,
+                        ],
+                    ]);
+                    $resp = curl_exec($ch);
+                    $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                    curl_close($ch);
+                    $decoded = is_string($resp) ? json_decode($resp, true) : null;
+                    if (is_array($decoded) && $code >= 200 && $code < 300 && !empty($decoded['ok'])) {
+                        return [
+                            'routing_source' => 'api.prototypowanie.pl',
+                            'route' => (array)$decoded['route'],
+                            'intent' => (array)$decoded['intent'],
+                        ];
+                    }
+                }
+            }
+        }
+
+        $route = self::localGeoFallback($cc, $mode, $curr, $vatId);
+        return [
+            'routing_source' => 'local-geo-fallback',
+            'route' => $route,
+            'intent' => null,
+        ];
+    }
+}
