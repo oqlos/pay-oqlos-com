@@ -90,6 +90,7 @@ final class ChannelRouterClient
                         CURLOPT_CONNECTTIMEOUT => 3,
                         CURLOPT_TIMEOUT => 6,
                         CURLOPT_PROTOCOLS => $isLoop ? (CURLPROTO_HTTP | CURLPROTO_HTTPS) : CURLPROTO_HTTPS,
+                        CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
                         CURLOPT_SSL_VERIFYHOST => $isLoop ? 0 : 2,
                         CURLOPT_SSL_VERIFYPEER => !$isLoop,
                         CURLOPT_HTTPHEADER => [
