@@ -253,6 +253,24 @@ try {
     sort($euSorted, SORT_STRING);
     assertCh($euCountries === $euSorted, 'supportedEuCountries returns sorted ISO-2 codes');
 
+    // 2a+0. ChannelConfig::planIds & ChannelRouterClient::normalizeCurrency
+    assertCh(
+        ChannelConfig::planIds() === ['dsllm-lab', 'dsllm-sub']
+        && ChannelConfig::planIds() === array_column(ChannelConfig::plans(), 'id'),
+        'ChannelConfig::planIds returns exact ordered plan identifiers matching plans()'
+    );
+    assertCh(
+        ChannelRouterClient::normalizeCurrency('eur') === 'EUR'
+        && ChannelRouterClient::normalizeCurrency('  usd ') === 'USD'
+        && ChannelRouterClient::normalizeCurrency('PLN') === 'PLN'
+        && ChannelRouterClient::normalizeCurrency('') === 'PLN'
+        && ChannelRouterClient::normalizeCurrency('PL') === 'PLN'
+        && ChannelRouterClient::normalizeCurrency('EURO') === 'PLN'
+        && ChannelRouterClient::normalizeCurrency('12A') === 'PLN'
+        && ChannelRouterClient::normalizeCurrency('PL$') === 'PLN',
+        'ChannelRouterClient::normalizeCurrency normalizes valid 3-letter ISO-4217 codes and defaults invalid inputs to PLN'
+    );
+
     // 2a+1. ChannelStore::countByStatus: status => int counts across channel_orders
     $countDbFile = $tmp . '/store-count.sqlite';
     $countStore = new ChannelStore($countDbFile);

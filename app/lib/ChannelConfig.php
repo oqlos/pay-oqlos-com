@@ -83,4 +83,21 @@ JSON;
 
         return null;
     }
+
+    /**
+     * Ordered list of configured checkout plan identifiers matching plans().
+     *
+     * @return array<int, string>
+     */
+    public static function planIds(): array
+    {
+        $ids = [];
+        foreach (self::plans() as $plan) {
+            if (is_array($plan) && isset($plan['id']) && is_string($plan['id']) && $plan['id'] !== '') {
+                $ids[] = $plan['id'];
+            }
+        }
+
+        return $ids;
+    }
 }

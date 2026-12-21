@@ -23,6 +23,16 @@ final class ChannelRouterClient
         return $countries;
     }
 
+    /**
+     * Pure ISO-4217 currency code normalizer: trims and uppercases valid 3-letter ASCII
+     * currency codes and falls back to 'PLN' on empty or malformed inputs.
+     */
+    public static function normalizeCurrency(string $raw): string
+    {
+        $clean = strtoupper(trim($raw));
+        return preg_match('/^[A-Z]{3}$/', $clean) === 1 ? $clean : 'PLN';
+    }
+
     public static function sign(string $ts, string $raw, string $secret): string
     {
         return hash_hmac('sha256', $ts . '.' . $raw, $secret);
