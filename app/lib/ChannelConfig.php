@@ -85,6 +85,14 @@ JSON;
     }
 
     /**
+     * Pure exact-match predicate checking whether $planId is a configured plan.
+     */
+    public static function isKnownPlan(string $planId): bool
+    {
+        return self::findPlan($planId) !== null;
+    }
+
+    /**
      * Ordered list of configured checkout plan identifiers matching plans().
      *
      * @return array<int, string>

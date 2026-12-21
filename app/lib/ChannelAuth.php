@@ -163,6 +163,34 @@ final class ChannelAuth
         return preg_match('/\A[A-Za-z0-9_-]{4,64}\z/', $id) === 1;
     }
 
+    /**
+     * Privacy-safe email masker for audit logs and telemetry.
+     * Keeps the first local-part character followed by a fixed '***' (never
+     * leaking local-part length) and lowercased domain; returns '' for empty
+     * or invalid addresses.
+     */
+    public static function maskEmail(string $email): string
+    {
+        if ($email === '' || strpbrk($email, "\r\n\0\t") !== false) {
+            return '';
+        }
+        $clean = trim($email);
+        if ($clean === '' || strpos($clean, ' ') !== false || filter_var($clean, FILTER_VALIDATE_EMAIL) === false) {
+            return '';
+        }
+        $at = strrpos($clean, '@');
+        if ($at === false || $at < 1) {
+            return '';
+        }
+        $local = strtolower(substr($clean, 0, $at));
+        $domain = strtolower(substr($clean, $at + 1));
+        if ($local === '' || $domain === '') {
+            return '';
+        }
+        $first = function_exists('mb_substr') ? mb_substr($local, 0, 1, 'UTF-8') : substr($local, 0, 1);
+        return $first . '***@' . $domain;
+    }
+
     public static function beginLogin(array $cfg, string $plan = '', string $intent = '', string $order = ''): never
     {
         self::startSession();

@@ -162,6 +162,14 @@ try {
     assertCh(ChannelConfig::findPlan('dsllm-sub') === $expectedSubPlan, 'findPlan returns the exact dsllm-sub plan array');
     assertCh(ChannelConfig::findPlan('dsllm-lab-x') === null, 'findPlan returns null for an unknown plan id');
     assertCh(ChannelConfig::findPlan('') === null, 'findPlan returns null for an empty plan id');
+    assertCh(ChannelConfig::isKnownPlan('dsllm-lab') === true && ChannelConfig::isKnownPlan('dsllm-sub') === true, 'isKnownPlan returns true for configured plans');
+    assertCh(
+        ChannelConfig::isKnownPlan('dsllm-lab-x') === false
+        && ChannelConfig::isKnownPlan('DSLLM-LAB') === false
+        && ChannelConfig::isKnownPlan(' dsllm-lab ') === false
+        && ChannelConfig::isKnownPlan('') === false,
+        'isKnownPlan returns false for unknown, case-mismatched, padded or empty plan ids'
+    );
 
     // 1b+1. orders/create resolves plans via a single ChannelConfig::findPlan call and keeps the identical 422 on unknown plans
     $apiSource = (string)file_get_contents(dirname(__DIR__) . '/app/public/api.php');
@@ -184,6 +192,18 @@ try {
     }
     foreach (['', 'abc', str_repeat('a', 65), '../etc/passwd', 'ord_123/../x', 'ord 1234', "ord_1234\n", "ord_1234\t", "ord_1234\0", 'ord/1234', 'ord\\1234'] as $badId) {
         assertCh(ChannelAuth::isSafeOrderId($badId) === false, 'isSafeOrderId rejects ' . json_encode($badId));
+    }
+
+    // 1b+3. ChannelAuth::maskEmail privacy-safe audit helper
+    assertCh(ChannelAuth::maskEmail('buyer@example.pl') === 'b***@example.pl', 'maskEmail masks standard address');
+    assertCh(ChannelAuth::maskEmail('  Customer.Long@OQLOS.COM ') === 'c***@oqlos.com', 'maskEmail trims whitespace and lowercases local prefix and domain');
+    assertCh(ChannelAuth::maskEmail('x@oqlos.com') === 'x***@oqlos.com', 'maskEmail handles single-char local part');
+    assertCh(
+        strlen(ChannelAuth::maskEmail('ab@oqlos.com')) === strlen(ChannelAuth::maskEmail('abcdefghijklmnop@oqlos.com')),
+        'maskEmail uses fixed-length *** mask without leaking local-part length'
+    );
+    foreach (['', '   ', 'not-an-email', '@oqlos.com', 'buyer@', 'a@b@c.pl', 'a b@oqlos.com', "a@oqlos.com\n"] as $badEmail) {
+        assertCh(ChannelAuth::maskEmail($badEmail) === '', 'maskEmail returns empty string for invalid email');
     }
 
     // 1c. healthz exposes plans_count and the oqlos.pay-channel/v1 schema id
