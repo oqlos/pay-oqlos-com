@@ -141,6 +141,24 @@ try {
     $receiptMinimalHtml = ChannelRenderer::renderReceiptHtml(['receipt_id' => 'rcp_min']);
     assertCh(str_contains($receiptMinimalHtml, 'rcp_min') && str_contains($receiptMinimalHtml, '0.00 PLN'), 'receipt renderer tolerates missing optional fields');
 
+    // 1a+1. ChannelRenderer::escapeHtml pure escaper delegating to h() with ENT_QUOTES | ENT_SUBSTITUTE UTF-8
+    assertCh(
+        ChannelRenderer::escapeHtml('<a href="x" title=\'y\'>&amp;</a>') === '&lt;a href=&quot;x&quot; title=&#039;y&#039;&gt;&amp;amp;&lt;/a&gt;',
+        'escapeHtml escapes tags, both quote styles and ampersands with ENT_QUOTES | ENT_SUBSTITUTE UTF-8'
+    );
+    $escapeProbe = 'zażółć <b>"gęślą"</b> \'jaźń\' & <svg onload=alert(1)>';
+    assertCh(
+        ChannelRenderer::escapeHtml($escapeProbe) === ChannelRenderer::h($escapeProbe)
+        && ChannelRenderer::escapeHtml($escapeProbe) === ChannelRenderer::escapeHtml($escapeProbe),
+        'escapeHtml delegates to h() and is pure (identical input yields identical output)'
+    );
+    $escapeInvalid = ChannelRenderer::escapeHtml("bad\xBFbyte");
+    assertCh(
+        $escapeInvalid !== '' && str_contains($escapeInvalid, "\u{FFFD}"),
+        'escapeHtml substitutes invalid UTF-8 via ENT_SUBSTITUTE instead of returning an empty string'
+    );
+    assertCh(ChannelRenderer::escapeHtml('') === '', 'escapeHtml returns an empty string for empty input');
+
     // 1b. ChannelConfig::findPlan exact match + unknown plan returns null
     $expectedLabPlan = [
         'id' => 'dsllm-lab',

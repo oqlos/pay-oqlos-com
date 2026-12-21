@@ -15,6 +15,15 @@ final class ChannelRenderer
     }
 
     /**
+     * Pure HTML escaper for untrusted template values; delegates to self::h()
+     * so every string is escaped with ENT_QUOTES | ENT_SUBSTITUTE in UTF-8.
+     */
+    public static function escapeHtml(string $value): string
+    {
+        return self::h($value);
+    }
+
+    /**
      * Render an oqlos.pay-receipt/v1 document as standalone HTML.
      *
      * All dynamic values pass through self::h(); the document contains no
