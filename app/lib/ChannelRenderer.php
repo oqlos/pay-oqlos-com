@@ -29,27 +29,35 @@ final class ChannelRenderer
         if ($schema !== 'oqlos.pay-receipt/v1') {
             throw new \InvalidArgumentException('Unsupported receipt schema: ' . $schema);
         }
+        $channel = is_array($receipt['channel'] ?? null) ? $receipt['channel'] : [];
+        $plan = is_array($receipt['plan'] ?? null) ? $receipt['plan'] : [];
+        $amounts = is_array($receipt['amounts'] ?? null) ? $receipt['amounts'] : [];
+        $buyer = is_array($receipt['buyer'] ?? null) ? $receipt['buyer'] : [];
+        $routing = is_array($receipt['routing'] ?? null) ? $receipt['routing'] : [];
         $entity = is_array($receipt['billing_entity'] ?? null) ? $receipt['billing_entity'] : [];
         $money = static function (int $minor, string $currency): string {
             return number_format($minor / 100, 2, '.', '') . ' ' . self::h(strtoupper($currency));
         };
-        $receiptId = self::h((string)($receipt['receipt_id'] ?? ($receipt['id'] ?? '')));
+        $receiptId = self::h((string)($receipt['receipt_id'] ?? ($receipt['id'] ?? ($receipt['order_id'] ?? ''))));
         $orderId = self::h((string)($receipt['order_id'] ?? ''));
         $status = self::h(strtoupper((string)($receipt['status'] ?? '')));
         $paidAt = self::h((string)($receipt['paid_at'] ?? ($receipt['created_at'] ?? '')));
         $brand = self::h((string)($receipt['brand'] ?? 'OqlOS'));
-        $domain = self::h((string)($receipt['domain'] ?? ''));
-        $email = self::h((string)($receipt['customer_email'] ?? ''));
-        $planName = self::h((string)($receipt['plan_name'] ?? ''));
-        $interval = self::h((string)($receipt['interval'] ?? ''));
-        $provider = self::h((string)($receipt['provider'] ?? ($receipt['selected_provider'] ?? '')));
-        $currency = (string)($receipt['currency'] ?? 'PLN');
-        $netMinor = (int)($receipt['net_minor'] ?? 0);
-        $vatBps = (int)($receipt['vat_bps'] ?? 0);
-        $grossMinor = (int)($receipt['gross_minor'] ?? 0);
+        $domain = self::h((string)($receipt['domain'] ?? ($channel['domain'] ?? '')));
+        $email = self::h((string)($receipt['customer_email'] ?? ($buyer['email'] ?? '')));
+        $planName = self::h((string)($receipt['plan_name'] ?? ($plan['name'] ?? '')));
+        $interval = self::h((string)($receipt['interval'] ?? ($plan['billing_interval'] ?? ($plan['interval'] ?? ''))));
+        $provider = self::h((string)($receipt['provider'] ?? ($receipt['selected_provider'] ?? ($routing['selected_provider'] ?? ''))));
+        $currency = (string)($receipt['currency'] ?? ($amounts['currency'] ?? 'PLN'));
+        $netMinor = (int)($receipt['net_minor'] ?? ($amounts['net_minor'] ?? 0));
+        $vatBps = (int)($receipt['vat_bps'] ?? ($amounts['vat_bps'] ?? 0));
+        $grossMinor = (int)($receipt['gross_minor'] ?? ($amounts['gross_minor'] ?? 0));
+        $vatMinor = array_key_exists('vat_minor', $receipt)
+            ? (int)$receipt['vat_minor']
+            : (array_key_exists('vat_minor', $amounts) ? (int)$amounts['vat_minor'] : max(0, $grossMinor - $netMinor));
         $vatPct = self::h(number_format($vatBps / 100, 2, '.', ''));
         $net = $money($netMinor, $currency);
-        $vatAmount = $money(max(0, $grossMinor - $netMinor), $currency);
+        $vatAmount = $money($vatMinor, $currency);
         $gross = $money($grossMinor, $currency);
         $entityId = self::h((string)($entity['id'] ?? ''));
         $entityName = self::h((string)($entity['name'] ?? ''));

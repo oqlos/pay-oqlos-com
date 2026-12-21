@@ -45,6 +45,14 @@ if (is_string($extraRaw) && $extraRaw !== '') {
         }
     }
 }
+if (isset($_SERVER['HTTP_COOKIE']) && is_string($_SERVER['HTTP_COOKIE'])) {
+    foreach (explode(';', $_SERVER['HTTP_COOKIE']) as $cookiePair) {
+        $parts = explode('=', trim($cookiePair), 2);
+        if (count($parts) === 2 && $parts[0] !== '') {
+            $_COOKIE[$parts[0]] = urldecode($parts[1]);
+        }
+    }
+}
 register_shutdown_function(static function (): void {
     fwrite(STDERR, "\n__HTTP_CODE__=" . (int)(http_response_code() ?: 200) . "\n");
 });
@@ -324,8 +332,8 @@ try {
             escapeshellarg($routerRepo . '/app/lib'), escapeshellarg($routerCfgFile), escapeshellarg($routerDbFile), $routerPort, escapeshellarg($routerRepo . '/app/public')
         )));
         $pidC = (int)trim((string)shell_exec(sprintf(
-            'PAY_CHANNEL_LIB_DIR=%s PAY_CHANNEL_CONFIG=%s PAY_CHANNEL_DB=%s PAY_CHANNEL_ALLOW_LOOPBACK=1 php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
-            escapeshellarg(dirname(__DIR__) . '/app/lib'), escapeshellarg($chCfgFile), escapeshellarg($chDbFile), $chPort, escapeshellarg(dirname(__DIR__) . '/app/public')
+            'PAY_CHANNEL_LIB_DIR=%s PAY_CHANNEL_CONFIG=%s PAY_CHANNEL_DB=%s PAY_CHANNEL_ALLOW_LOOPBACK=1 php -d session.save_path=%s -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
+            escapeshellarg(dirname(__DIR__) . '/app/lib'), escapeshellarg($chCfgFile), escapeshellarg($chDbFile), escapeshellarg($sessDir), $chPort, escapeshellarg(dirname(__DIR__) . '/app/public')
         )));
 
         try {
@@ -368,6 +376,17 @@ try {
 
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/receipt&id=ch_test_001", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=orders/receipt returns 401');
+            @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/receipt&id=ch_test_001&format=html", false, $ctx401);
+            $rcp401Cc = '';
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'Cache-Control:') === 0) {
+                    $rcp401Cc = strtolower($hdr);
+                }
+            }
+            assertCh(
+                str_contains($http_response_header[0] ?? '', '401') && str_contains($rcp401Cc, 'no-store'),
+                'unauthenticated GET /api.php?op=orders/receipt&format=html returns 401 with Cache-Control: no-store'
+            );
 
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/export.csv", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=orders/export.csv returns 401');
@@ -390,6 +409,7 @@ try {
                 && ($oaJson['openapi'] ?? '') === '3.1.0'
                 && ($oaJson['x-channel-auth'] ?? '') === 'personauth-oidc-required'
                 && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt'], $oaJson['paths']['/api.php?op=security'])
+                && in_array('format', array_column($oaJson['paths']['/api.php?op=orders/receipt']['get']['parameters'] ?? [], 'name'), true)
                 && $oaEtag === '"' . hash('sha256', $oaRaw) . '"'
                 && str_contains($oaCc, 'public') && str_contains($oaCc, 'max-age=60'),
                 'GET /api.php?op=openapi returns valid OpenAPI 3.1.0 schema with deterministic SHA-256 ETag'
@@ -462,6 +482,56 @@ try {
                 $badNipErr = $e->getCode();
             }
             assertCh($badNipErr === 422, 'invalid NIP rejected with 422 from central router');
+
+            // Seed order + session to test authenticated HTML & JSON /api.php?op=orders/receipt over HTTP
+            $httpStore = new ChannelStore($chDbFile);
+            $httpStore->createOrder(
+                ['sub' => 'pa_http_1', 'email' => 'http-buyer@example.pl'],
+                $plans[0],
+                ['external_order_id' => 'ch_http_rec_001', 'buyer_vat_id' => 'PL5260250274'],
+                [
+                    'routing_source' => 'api.prototypowanie.pl',
+                    'route' => ['country' => 'PL', 'vat_bps' => 2300, 'selected_provider' => 'stripe'],
+                    'intent' => ['id' => 'rpay_http_rec_001'],
+                ]
+            );
+            $httpSid = 'paysid' . bin2hex(random_bytes(8));
+            shell_exec(sprintf(
+                'php -d session.save_path=%s -r %s',
+                escapeshellarg($sessDir),
+                escapeshellarg('session_name("pay_pay_oqlos_com"); session_id(' . var_export($httpSid, true) . '); session_start(); $_SESSION["channel_user"] = ["sub" => "pa_http_1", "email" => "http-buyer@example.pl", "exp" => time() + 600]; session_write_close();')
+            ));
+            $ctxAuth = stream_context_create(['http' => ['ignore_errors' => true, 'header' => "Cookie: pay_pay_oqlos_com={$httpSid}\r\n"]]);
+            $httpRecJsonRaw = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/receipt&id=ch_http_rec_001", false, $ctxAuth);
+            $httpRecJson = json_decode($httpRecJsonRaw, true);
+            assertCh(
+                str_contains($http_response_header[0] ?? '', '200')
+                && is_array($httpRecJson) && ($httpRecJson['ok'] ?? false) === true
+                && ($httpRecJson['receipt']['order_id'] ?? '') === 'ch_http_rec_001',
+                'authenticated GET /api.php?op=orders/receipt returns JSON receipt by default'
+            );
+            $httpRecHtml = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/receipt&id=ch_http_rec_001&format=html", false, $ctxAuth);
+            $rcpHdrMap = [];
+            foreach ($http_response_header ?? [] as $hdr) {
+                $pos = strpos($hdr, ':');
+                if ($pos !== false) {
+                    $rcpHdrMap[strtolower(substr($hdr, 0, $pos))] = strtolower(trim(substr($hdr, $pos + 1)));
+                }
+            }
+            assertCh(
+                str_contains($http_response_header[0] ?? '', '200')
+                && str_contains($rcpHdrMap['content-type'] ?? '', 'text/html')
+                && str_contains($rcpHdrMap['cache-control'] ?? '', 'no-store')
+                && str_contains($rcpHdrMap['x-robots-tag'] ?? '', 'noindex')
+                && ($rcpHdrMap['x-frame-options'] ?? '') === 'deny'
+                && str_contains($rcpHdrMap['content-security-policy'] ?? '', "default-src 'none'")
+                && str_contains($httpRecHtml, '<!doctype html>')
+                && str_contains($httpRecHtml, 'http-buyer@example.pl')
+                && str_contains($httpRecHtml, 'pay.oqlos.com')
+                && str_contains($httpRecHtml, 'stripe')
+                && str_contains($httpRecHtml, '3567.00 PLN'),
+                'authenticated GET /api.php?op=orders/receipt&format=html serves safe static HTML receipt with security headers'
+            );
         } finally {
             if ($pidC > 0) shell_exec("kill {$pidC} 2>/dev/null || true");
             if ($pidR > 0) shell_exec("kill {$pidR} 2>/dev/null || true");
@@ -505,7 +575,8 @@ try {
             && is_array($oaJson)
             && ($oaJson['openapi'] ?? '') === '3.1.0'
             && ($oaJson['x-channel-auth'] ?? '') === 'personauth-oidc-required'
-            && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt'], $oaJson['paths']['/api.php?op=security']),
+            && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt'], $oaJson['paths']['/api.php?op=security'])
+            && in_array('format', array_column($oaJson['paths']['/api.php?op=orders/receipt']['get']['parameters'] ?? [], 'name'), true),
             'GET /api.php?op=openapi returns valid OpenAPI 3.1.0 schema without loopback'
         );
         $oaEtag = '"' . hash('sha256', $oaRes['body']) . '"';
@@ -579,6 +650,75 @@ try {
         && ($receipt['routing']['selected_provider'] ?? '') === 'stripe',
         'ChannelStore::buildReceipt formats structured oqlos.pay-receipt/v1 payload'
     );
+    $nestedReceiptHtml = ChannelRenderer::renderReceiptHtml($receipt);
+    assertCh(
+        str_contains($nestedReceiptHtml, 'ch_rec_001')
+        && str_contains($nestedReceiptHtml, 'owner@example.pl')
+        && str_contains($nestedReceiptHtml, 'pay.oqlos.com')
+        && str_contains($nestedReceiptHtml, 'stripe')
+        && str_contains($nestedReceiptHtml, 'one_time')
+        && str_contains($nestedReceiptHtml, '2900.00 PLN')
+        && str_contains($nestedReceiptHtml, '667.00 PLN')
+        && str_contains($nestedReceiptHtml, '3567.00 PLN')
+        && str_contains($nestedReceiptHtml, '<meta name="robots" content="noindex, nofollow">'),
+        'ChannelRenderer::renderReceiptHtml renders nested ChannelStore::buildReceipt payload accurately'
+    );
+    // Test authenticated CLI execution of /api.php?op=orders/receipt (JSON default + format=html + 404 ownership isolation)
+    $cliEnv = [
+        'PAY_CHANNEL_LIB_DIR' => dirname(__DIR__) . '/app/lib',
+        'PAY_CHANNEL_CONFIG' => $chCfgFile,
+        'PAY_CHANNEL_DB' => $tmp . '/unit-receipt.sqlite',
+    ];
+    $cliSid = 'clirec' . bin2hex(random_bytes(8));
+    shell_exec(sprintf(
+        'php -d session.save_path=%s -r %s',
+        escapeshellarg($sessDir),
+        escapeshellarg('session_name("pay_pay_oqlos_com"); session_id(' . var_export($cliSid, true) . '); session_start(); $_SESSION["channel_user"] = ["sub" => "pa_rec_1", "email" => "owner@example.pl", "exp" => time() + 600]; session_write_close();')
+    ));
+    $cliJsonRec = $invokeLocalPhp(
+        dirname(__DIR__) . '/app/public/api.php',
+        ['op' => 'orders/receipt', 'id' => 'ch_rec_001'],
+        $cliEnv,
+        $sessDir,
+        ['HTTP_COOKIE' => 'pay_pay_oqlos_com=' . $cliSid]
+    );
+    $cliJsonParsed = json_decode((string)$cliJsonRec['body'], true);
+    assertCh(
+        $cliJsonRec['status'] === 200
+        && is_array($cliJsonParsed)
+        && ($cliJsonParsed['ok'] ?? false) === true
+        && ($cliJsonParsed['receipt']['order_id'] ?? '') === 'ch_rec_001',
+        'authenticated CLI GET /api.php?op=orders/receipt keeps JSON default'
+    );
+    $cliHtmlRec = $invokeLocalPhp(
+        dirname(__DIR__) . '/app/public/api.php',
+        ['op' => 'orders/receipt', 'id' => 'ch_rec_001', 'format' => 'html'],
+        $cliEnv,
+        $sessDir,
+        ['HTTP_COOKIE' => 'pay_pay_oqlos_com=' . $cliSid]
+    );
+    assertCh(
+        $cliHtmlRec['status'] === 200
+        && str_contains($cliHtmlRec['body'], '<!doctype html>')
+        && str_contains($cliHtmlRec['body'], 'owner@example.pl')
+        && str_contains($cliHtmlRec['body'], 'pay.oqlos.com')
+        && str_contains($cliHtmlRec['body'], '3567.00 PLN'),
+        'authenticated CLI GET /api.php?op=orders/receipt&format=html renders HTML receipt'
+    );
+    $otherSid = 'cliother' . bin2hex(random_bytes(8));
+    shell_exec(sprintf(
+        'php -d session.save_path=%s -r %s',
+        escapeshellarg($sessDir),
+        escapeshellarg('session_name("pay_pay_oqlos_com"); session_id(' . var_export($otherSid, true) . '); session_start(); $_SESSION["channel_user"] = ["sub" => "pa_other", "email" => "other@example.pl", "exp" => time() + 600]; session_write_close();')
+    ));
+    $cliForeignRec = $invokeLocalPhp(
+        dirname(__DIR__) . '/app/public/api.php',
+        ['op' => 'orders/receipt', 'id' => 'ch_rec_001', 'format' => 'html'],
+        $cliEnv,
+        $sessDir,
+        ['HTTP_COOKIE' => 'pay_pay_oqlos_com=' . $otherSid]
+    );
+    assertCh($cliForeignRec['status'] === 404, 'authenticated foreign caller receives 404 on orders/receipt&format=html');
     $foreignOwned = strtolower((string)$loadedRecOrder['customer_email']) === 'other@example.pl' || (string)$loadedRecOrder['customer_sub'] === 'pa_other';
     assertCh(!$foreignOwned, 'ownership isolation blocks foreign actor receipt access');
 

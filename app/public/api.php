@@ -10,9 +10,11 @@ require_once $libDir . '/ChannelConfig.php';
 require_once $libDir . '/ChannelAuth.php';
 require_once $libDir . '/ChannelRouterClient.php';
 require_once $libDir . '/ChannelStore.php';
+require_once $libDir . '/ChannelRenderer.php';
 
 use Onitok\Channel\ChannelAuth;
 use Onitok\Channel\ChannelConfig;
+use Onitok\Channel\ChannelRenderer;
 use Onitok\Channel\ChannelRouterClient;
 use Onitok\Channel\ChannelStore;
 
@@ -97,7 +99,15 @@ try {
                 '/api.php?op=orders' => ['get' => ['summary' => 'List customer payment channel orders']],
                 '/api.php?op=orders/summary' => ['get' => ['summary' => 'Aggregate customer order counts and net/vat/gross totals by status']],
                 '/api.php?op=orders/create' => ['post' => ['summary' => 'Create routed payment intent and channel order']],
-                '/api.php?op=orders/receipt' => ['get' => ['summary' => 'Fetch structured oqlos.pay-receipt/v1 JSON receipt']],
+                '/api.php?op=orders/receipt' => [
+                    'get' => [
+                        'summary' => 'Fetch structured oqlos.pay-receipt/v1 receipt as JSON (default) or safe static HTML when format=html',
+                        'parameters' => [
+                            ['name' => 'id', 'in' => 'query', 'required' => true, 'schema' => ['type' => 'string']],
+                            ['name' => 'format', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['json', 'html']]],
+                        ],
+                    ],
+                ],
                 '/api.php?op=orders/export.csv' => ['get' => ['summary' => 'Export customer channel orders as RFC-4180 CSV']],
             ],
         ]);
@@ -176,7 +186,19 @@ try {
         if (!$owned) {
             $sendJson(404, ['ok' => false, 'error' => 'Nie znaleziono zamówienia kanału.']);
         }
-        $sendJson(200, ['ok' => true, 'receipt' => ChannelStore::buildReceipt($ord, $cfg)]);
+        $receipt = ChannelStore::buildReceipt($ord, $cfg);
+        $format = strtolower(trim((string)($_GET['format'] ?? 'json')));
+        if ($format === 'html') {
+            http_response_code(200);
+            header('Content-Type: text/html; charset=utf-8');
+            header('Cache-Control: no-store');
+            header('X-Robots-Tag: noindex, nofollow');
+            header('X-Frame-Options: DENY');
+            header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+            echo ChannelRenderer::renderReceiptHtml($receipt);
+            exit;
+        }
+        $sendJson(200, ['ok' => true, 'receipt' => $receipt]);
     }
     if ($op === 'orders/export.csv' && $method === 'GET') {
         header('Content-Type: text/csv; charset=utf-8');
