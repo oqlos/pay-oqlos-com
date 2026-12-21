@@ -185,4 +185,46 @@ final class ChannelRouterClient
             : ('Błąd wyszukiwania danych firmy (HTTP ' . $code . ').');
         throw new \RuntimeException($err, ($code >= 400 && $code < 600) ? $code : 502);
     }
+
+    public static function fetchLivePlans(array $cfg): array
+    {
+        $fallback = ChannelConfig::plans();
+        $fallbackSha = hash('sha256', json_encode($fallback, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]');
+        $routerUrl = rtrim((string)($cfg['router_api_url'] ?? ''), '/');
+        if ($routerUrl === '' || !extension_loaded('curl')) {
+            return ['source' => 'local-fallback', 'plans' => $fallback, 'plans_sha256' => $fallbackSha];
+        }
+        $url = $routerUrl . '/api.php?op=offers/channel&channel=' . rawurlencode((string)$cfg['channel_id']);
+        $parts = parse_url($url);
+        $host = strtolower((string)($parts['host'] ?? ''));
+        $isLoop = in_array($host, ['127.0.0.1', 'localhost', '::1'], true);
+        if (!$isLoop && ($parts['scheme'] ?? '') !== 'https') {
+            return ['source' => 'local-fallback', 'plans' => $fallback, 'plans_sha256' => $fallbackSha];
+        }
+        $ch = curl_init($url);
+        if ($ch === false) {
+            return ['source' => 'local-fallback', 'plans' => $fallback, 'plans_sha256' => $fallbackSha];
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_CONNECTTIMEOUT => 2,
+            CURLOPT_TIMEOUT => 3,
+            CURLOPT_PROTOCOLS => $isLoop ? (CURLPROTO_HTTP | CURLPROTO_HTTPS) : CURLPROTO_HTTPS,
+            CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+            CURLOPT_SSL_VERIFYHOST => $isLoop ? 0 : 2,
+            CURLOPT_SSL_VERIFYPEER => !$isLoop,
+            CURLOPT_HTTPHEADER => ['Accept: application/json'],
+        ]);
+        $resp = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        $decoded = is_string($resp) ? json_decode($resp, true) : null;
+        $livePlans = is_array($decoded['channel']['plans'] ?? null) ? $decoded['channel']['plans'] : [];
+        if ($code === 200 && !empty($decoded['ok']) && $livePlans !== []) {
+            $sha = (string)($decoded['channel']['plans_sha256'] ?? hash('sha256', json_encode($livePlans, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '[]'));
+            return ['source' => 'api.prototypowanie.pl', 'plans' => $livePlans, 'plans_sha256' => $sha];
+        }
+        return ['source' => 'local-fallback', 'plans' => $fallback, 'plans_sha256' => $fallbackSha];
+    }
 }
