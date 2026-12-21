@@ -27,12 +27,24 @@ $tmp = (getenv('TMPDIR') ?: sys_get_temp_dir()) . '/pay-oqlos-com-test-' . bin2h
 $sessDir = $tmp . '/sess';
 mkdir($sessDir, 0700, true);
 
-$invokeLocalPhp = static function (string $script, array $query, array $env, string $sessionDir): array {
+// NOTE: PHP CLI SAPI always returns [] from headers_list(). Assert HTTP headers (ETag/Cache-Control/X-Robots-Tag) ONLY in the $canBindLoopback branch; use $extraServer (TEST_EXTRA_SERVER) in the CLI fallback branch to test HTTP_IF_NONE_MATCH -> 304 and status/body.
+$invokeLocalPhp = static function (string $script, array $query, array $env, string $sessionDir, array $extraServer = []): array {
     $runner = <<<'PHP'
 parse_str(getenv('TEST_QUERY') ?: '', $_GET);
 $_REQUEST = $_GET;
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_SERVER['REQUEST_URI'] = '/' . basename((string)getenv('TEST_SCRIPT')) . ((getenv('TEST_QUERY') ?: '') !== '' ? '?' . getenv('TEST_QUERY') : '');
+$extraRaw = getenv('TEST_EXTRA_SERVER');
+if (is_string($extraRaw) && $extraRaw !== '') {
+    $extraDecoded = json_decode($extraRaw, true);
+    if (is_array($extraDecoded)) {
+        foreach ($extraDecoded as $k => $v) {
+            if (is_string($k) && is_scalar($v)) {
+                $_SERVER[$k] = (string)$v;
+            }
+        }
+    }
+}
 register_shutdown_function(static function (): void {
     fwrite(STDERR, "\n__HTTP_CODE__=" . (int)(http_response_code() ?: 200) . "\n");
 });
@@ -46,6 +58,7 @@ PHP;
         array_merge(getenv(), $env, [
             'TEST_SCRIPT' => $script,
             'TEST_QUERY' => http_build_query($query),
+            'TEST_EXTRA_SERVER' => json_encode($extraServer, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}',
         ])
     );
     assertCh(is_resource($proc), "started php subprocess for {$script}");
@@ -70,13 +83,45 @@ try {
     $portalHtml = ChannelRenderer::renderPortal($cfg, ['email' => 'buyer@example.pl'], ChannelConfig::plans(), [], 'csrf');
     assertCh(str_contains($portalHtml, 'id="lookupVatBtn"') && str_contains($portalHtml, 'id="vatStatus"') && str_contains($portalHtml, 'id="nameIn"') && str_contains($portalHtml, 'id="addrIn"') && str_contains($portalHtml, 'IE — Irlandia'), 'portal UI includes VAT autocomplete and full EU countries');
 
-    // 2. Geo fallback routing rules (PL / DE VAT-UE / US)
-    $pl = ChannelRouterClient::localGeoFallback('PL', 'subscription', 'PLN', '5250001009');
-    $de = ChannelRouterClient::localGeoFallback('DE', 'subscription', 'EUR', 'DE123456789');
-    $us = ChannelRouterClient::localGeoFallback('US', 'payment', 'USD', '');
-    assertCh($pl['region'] === 'PL' && $pl['vat_bps'] === 2300 && $pl['provider_order'][0] === 'stripe', 'PL sub routes via stripe/P24 with 23%');
-    assertCh($de['region'] === 'EU' && $de['vat_bps'] === 0, 'DE VAT-UE 0% Reverse Charge');
-    assertCh($us['region'] === 'GLOBAL' && $us['vat_bps'] === 0, 'US export 0%');
+    // 2. Geo fallback routing rules (PL / EU-27 VAT-UE / non-EU exports)
+    $plSub = ChannelRouterClient::localGeoFallback('PL', 'subscription', 'PLN', '5250001009');
+    $plPay = ChannelRouterClient::localGeoFallback('PL', 'payment', 'PLN', '5250001009');
+    assertCh(
+        $plSub['region'] === 'PL' && $plSub['vat_bps'] === 2300 && $plSub['provider_order'][0] === 'stripe'
+        && $plSub['billing_entity']['id'] === 'prototypowanie-pl',
+        'PL sub routes via stripe/P24 with 23%'
+    );
+    assertCh(
+        $plPay['region'] === 'PL' && $plPay['vat_bps'] === 2300 && $plPay['provider_order'][0] === 'przelewy24'
+        && $plPay['billing_entity']['id'] === 'prototypowanie-pl',
+        'PL one-time payment routes via przelewy24 with 23%'
+    );
+
+    $eu26 = ['AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE'];
+    foreach ($eu26 as $cc) {
+        $euWithVat = ChannelRouterClient::localGeoFallback($cc, 'subscription', 'EUR', $cc . '123456789');
+        assertCh(
+            $euWithVat['region'] === 'EU' && $euWithVat['vat_bps'] === 0
+            && $euWithVat['billing_entity']['id'] === 'prototypowanie-pl-eu'
+            && $euWithVat['provider_order'][0] === 'stripe',
+            "{$cc} VAT-UE 0% Reverse Charge via prototypowanie-pl-eu"
+        );
+        $euNoVat = ChannelRouterClient::localGeoFallback($cc, 'subscription', 'EUR', '');
+        assertCh(
+            $euNoVat['region'] === 'EU' && $euNoVat['vat_bps'] === 2300
+            && $euNoVat['billing_entity']['id'] === 'prototypowanie-pl-eu',
+            "{$cc} without VAT-UE falls back to 23% VAT"
+        );
+    }
+
+    foreach (['GB', 'CH', 'US'] as $exportCc) {
+        $expRoute = ChannelRouterClient::localGeoFallback($exportCc, 'payment', 'USD', '');
+        assertCh(
+            $expRoute['region'] === 'GLOBAL' && $expRoute['vat_bps'] === 0
+            && $expRoute['billing_entity']['id'] === 'prototypowanie-pl-global',
+            "{$exportCc} non-EU export 0% via prototypowanie-pl-global"
+        );
+    }
 
     // 3. Spin up local api.prototypowanie.pl + this channel server and verify 401 gate + live routing
     $secret = 'ch_secret_' . bin2hex(random_bytes(6));
@@ -155,6 +200,13 @@ try {
 
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=plans", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=plans returns 401');
+            $plansCc = '';
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'Cache-Control:') === 0) {
+                    $plansCc = strtolower($hdr);
+                }
+            }
+            assertCh(str_contains($plansCc, 'no-store'), 'auth-gated GET /api.php?op=plans preserves Cache-Control: no-store');
 
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=company/lookup&nip=5252344078", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=company/lookup returns 401');
@@ -167,14 +219,48 @@ try {
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/summary", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=orders/summary returns 401');
 
-            $oaJson = json_decode((string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=openapi"), true);
+            $oaRaw = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=openapi", false, $ctx401);
+            $oaJson = json_decode($oaRaw, true);
+            $oaEtag = '';
+            $oaCc = '';
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'ETag:') === 0) {
+                    $oaEtag = trim(substr($hdr, 5));
+                } elseif (stripos($hdr, 'Cache-Control:') === 0) {
+                    $oaCc = strtolower($hdr);
+                }
+            }
             assertCh(
                 is_array($oaJson)
                 && ($oaJson['openapi'] ?? '') === '3.1.0'
                 && ($oaJson['x-channel-auth'] ?? '') === 'personauth-oidc-required'
-                && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt'], $oaJson['paths']['/api.php?op=security']),
-                'GET /api.php?op=openapi returns valid OpenAPI 3.1.0 schema'
+                && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt'], $oaJson['paths']['/api.php?op=security'])
+                && $oaEtag === '"' . hash('sha256', $oaRaw) . '"'
+                && str_contains($oaCc, 'public') && str_contains($oaCc, 'max-age=60'),
+                'GET /api.php?op=openapi returns valid OpenAPI 3.1.0 schema with deterministic SHA-256 ETag'
             );
+            $ctxOa304 = stream_context_create(['http' => ['ignore_errors' => true, 'header' => "If-None-Match: {$oaEtag}\r\n"]]);
+            $oa304Body = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=openapi", false, $ctxOa304);
+            assertCh(str_contains($http_response_header[0] ?? '', '304') && $oa304Body === '', 'GET /api.php?op=openapi returns 304 Not Modified on matching If-None-Match');
+
+            $hzRaw = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=healthz", false, $ctx401);
+            $hzEtag = '';
+            $hzCc = '';
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'ETag:') === 0) {
+                    $hzEtag = trim(substr($hdr, 5));
+                } elseif (stripos($hdr, 'Cache-Control:') === 0) {
+                    $hzCc = strtolower($hdr);
+                }
+            }
+            assertCh(
+                $hzEtag === '"' . hash('sha256', $hzRaw) . '"'
+                && str_contains($hzCc, 'public') && str_contains($hzCc, 'max-age=60'),
+                'GET /api.php?op=healthz emits deterministic SHA-256 ETag and public Cache-Control'
+            );
+            $ctxHz304 = stream_context_create(['http' => ['ignore_errors' => true, 'header' => "If-None-Match: {$hzEtag}\r\n"]]);
+            $hz304Body = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=healthz", false, $ctxHz304);
+            assertCh(str_contains($http_response_header[0] ?? '', '304') && $hz304Body === '', 'GET /api.php?op=healthz returns 304 Not Modified on matching If-None-Match');
 
             $secBody = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=security", false, $ctx401);
             $secCt = '';
@@ -242,6 +328,11 @@ try {
 
         $hcRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], $cEnv, $sessDir);
         assertCh($hcRes['status'] === 200 && str_contains($hcRes['body'], ChannelConfig::CHANNEL_ID), 'channel healthz responded without loopback');
+        $hcEtag = '"' . hash('sha256', $hcRes['body']) . '"';
+        $hc304 = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], $cEnv, $sessDir, ['HTTP_IF_NONE_MATCH' => $hcEtag]);
+        assertCh($hc304['status'] === 304 && $hc304['body'] === '', 'channel healthz honors HTTP_IF_NONE_MATCH 304 without loopback');
+        $hc200Mismatch = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], $cEnv, $sessDir, ['HTTP_IF_NONE_MATCH' => '"mismatch"']);
+        assertCh($hc200Mismatch['status'] === 200, 'channel healthz returns 200 on mismatched If-None-Match without loopback');
 
         $idxRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/index.php', [], $cEnv, $sessDir);
         assertCh($idxRes['status'] === 401 && str_contains($idxRes['body'], 'pay.oqlos.com'), 'unauthenticated GET / returns 401 without loopback');
@@ -262,6 +353,11 @@ try {
             && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt'], $oaJson['paths']['/api.php?op=security']),
             'GET /api.php?op=openapi returns valid OpenAPI 3.1.0 schema without loopback'
         );
+        $oaEtag = '"' . hash('sha256', $oaRes['body']) . '"';
+        $oa304 = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'openapi'], $cEnv, $sessDir, ['HTTP_IF_NONE_MATCH' => $oaEtag]);
+        assertCh($oa304['status'] === 304 && $oa304['body'] === '', 'channel openapi honors HTTP_IF_NONE_MATCH 304 without loopback');
+        $oa200Mismatch = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'openapi'], $cEnv, $sessDir, ['HTTP_IF_NONE_MATCH' => '"mismatch"']);
+        assertCh($oa200Mismatch['status'] === 200, 'channel openapi returns 200 on mismatched If-None-Match without loopback');
 
         $secRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'security'], $cEnv, $sessDir);
         assertCh(

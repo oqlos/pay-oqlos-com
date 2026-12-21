@@ -27,13 +27,37 @@ $sendJson = static function (int $status, array $payload): never {
     exit;
 };
 
+$sendCacheableJson = static function (array $payload): never {
+    $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $body = is_string($body) ? $body : '{}';
+    $etag = '"' . hash('sha256', $body) . '"';
+    header('ETag: ' . $etag);
+    header('Cache-Control: public, max-age=60, must-revalidate', true);
+
+    $ifNoneMatch = trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));
+    if ($ifNoneMatch !== '') {
+        foreach (explode(',', $ifNoneMatch) as $candidate) {
+            $tag = trim($candidate);
+            if ($tag === '*' || $tag === $etag || $tag === 'W/' . $etag) {
+                http_response_code(304);
+                exit;
+            }
+        }
+    }
+
+    http_response_code(200);
+    header('Content-Type: application/json; charset=utf-8');
+    echo $body;
+    exit;
+};
+
 try {
     $op = (string)($_GET['op'] ?? '');
     $method = (string)($_SERVER['REQUEST_METHOD'] ?? 'GET');
     $cfg = ChannelConfig::load();
 
     if ($op === 'healthz' && $method === 'GET') {
-        $sendJson(200, [
+        $sendCacheableJson([
             'ok' => true,
             'service' => $cfg['channel_id'],
             'domain' => $cfg['domain'],
@@ -49,7 +73,7 @@ try {
         exit;
     }
     if ($op === 'openapi' && $method === 'GET') {
-        $sendJson(200, [
+        $sendCacheableJson([
             'openapi' => '3.1.0',
             'info' => [
                 'title' => 'pay.oqlos.com Channel API',
