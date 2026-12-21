@@ -41,6 +41,13 @@ try {
             'router_api_url' => $cfg['router_api_url'],
         ]);
     }
+    if ($op === 'security' && $method === 'GET') {
+        header('Content-Type: text/plain; charset=utf-8');
+        echo "Contact: mailto:security@oqlos.com\n";
+        echo 'Expires: ' . gmdate('Y-m-d\TH:i:s\Z', time() + 31536000) . "\n";
+        echo "Preferred-Languages: pl, en\n";
+        exit;
+    }
     if ($op === 'openapi' && $method === 'GET') {
         $sendJson(200, [
             'openapi' => '3.1.0',
@@ -56,6 +63,7 @@ try {
             'paths' => [
                 '/api.php?op=healthz' => ['get' => ['summary' => 'Public channel health check']],
                 '/api.php?op=openapi' => ['get' => ['summary' => 'Public OpenAPI 3.1.0 discovery document']],
+                '/api.php?op=security' => ['get' => ['summary' => 'Public RFC 9116 security.txt (Contact: mailto:security@oqlos.com)']],
                 '/api.php?op=session' => ['get' => ['summary' => 'Inspect active PersonAuth session and CSRF token']],
                 '/api.php?op=plans' => ['get' => ['summary' => 'List authenticated checkout plans']],
                 '/api.php?op=company/lookup' => ['get' => ['summary' => 'Lookup company VAT/NIP via central router']],

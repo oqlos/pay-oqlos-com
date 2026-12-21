@@ -172,8 +172,22 @@ try {
                 is_array($oaJson)
                 && ($oaJson['openapi'] ?? '') === '3.1.0'
                 && ($oaJson['x-channel-auth'] ?? '') === 'personauth-oidc-required'
-                && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt']),
+                && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt'], $oaJson['paths']['/api.php?op=security']),
                 'GET /api.php?op=openapi returns valid OpenAPI 3.1.0 schema'
+            );
+
+            $secBody = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=security", false, $ctx401);
+            $secCt = '';
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'Content-Type:') === 0) {
+                    $secCt = $hdr;
+                }
+            }
+            assertCh(
+                str_contains($secCt, 'text/plain')
+                && str_contains($secBody, 'Contact: mailto:security@oqlos.com')
+                && str_contains($secBody, 'Expires:'),
+                'GET /api.php?op=security returns RFC 9116 security.txt as text/plain'
             );
 
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=auth/login", false, $ctx401);
@@ -245,8 +259,16 @@ try {
             && is_array($oaJson)
             && ($oaJson['openapi'] ?? '') === '3.1.0'
             && ($oaJson['x-channel-auth'] ?? '') === 'personauth-oidc-required'
-            && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt']),
+            && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt'], $oaJson['paths']['/api.php?op=security']),
             'GET /api.php?op=openapi returns valid OpenAPI 3.1.0 schema without loopback'
+        );
+
+        $secRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'security'], $cEnv, $sessDir);
+        assertCh(
+            $secRes['status'] === 200
+            && str_contains($secRes['body'], 'Contact: mailto:security@oqlos.com')
+            && str_contains($secRes['body'], 'Expires:'),
+            'GET /api.php?op=security returns RFC 9116 security.txt without loopback'
         );
     }
 
