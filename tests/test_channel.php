@@ -89,7 +89,17 @@ try {
     $gateHtml = ChannelRenderer::renderLoginGate($cfg);
     assertCh(str_contains($gateHtml, '/api.php?op=auth/login'), 'login gate links to PersonAuth');
     $portalHtml = ChannelRenderer::renderPortal($cfg, ['email' => 'buyer@example.pl'], ChannelConfig::plans(), [], 'csrf');
-    assertCh(str_contains($portalHtml, 'id="lookupVatBtn"') && str_contains($portalHtml, 'id="vatStatus"') && str_contains($portalHtml, 'id="nameIn"') && str_contains($portalHtml, 'id="addrIn"') && str_contains($portalHtml, 'IE — Irlandia'), 'portal UI includes VAT autocomplete and full EU countries');
+    assertCh(
+        str_contains($portalHtml, 'autocomplete="address-line1"')
+        && str_contains($portalHtml, 'id="toggleBillingBtn"')
+        && str_contains($portalHtml, 'id="paySubmitBtn"')
+        && str_contains($portalHtml, 'id="lookupVatBtn"')
+        && str_contains($portalHtml, 'id="vatStatus"')
+        && str_contains($portalHtml, 'id="nameIn"')
+        && str_contains($portalHtml, 'id="addrIn"')
+        && str_contains($portalHtml, 'IE — Irlandia'),
+        'portal UI includes NIP toggle, autofill, VAT autocomplete and full EU countries'
+    );
 
     // 1a. Receipt renderer (oqlos.pay-receipt/v1): escaping + noindex meta
     $receiptV1 = [
@@ -402,6 +412,10 @@ try {
             }
             assertCh($hasCsp, 'GET / sets strict Content-Security-Policy header');
 
+            $catRaw = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=catalog", false, $ctx401);
+            $catData = json_decode($catRaw, true);
+            assertCh(str_contains($http_response_header[0] ?? '', '200') && ($catData['ok'] ?? false) === true && count($catData['plans'] ?? []) >= 1, 'public GET /api.php?op=catalog returns 200 with plans');
+
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=plans", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=plans returns 401');
             $plansCc = '';
@@ -573,6 +587,52 @@ try {
                 && str_contains($httpRecHtml, '3567.00 PLN'),
                 'authenticated GET /api.php?op=orders/receipt&format=html serves safe static HTML receipt with security headers'
             );
+
+            $mockDir = $tmp . '/mock-offers';
+            mkdir($mockDir, 0700, true);
+            file_put_contents($mockDir . '/api.php', <<<'PHP'
+<?php
+header('Content-Type: application/json');
+echo json_encode([
+    'ok' => true,
+    'channel' => [
+        'channel_id' => $_GET['channel'] ?? 'unknown',
+        'plans_sha256' => 'override_sha_123',
+        'plans' => [[
+            'id' => 'dynamic-plan',
+            'name' => 'Dynamic Central Plan',
+            'mode' => 'payment',
+            'interval' => 'one_time',
+            'net_minor' => 77700,
+            'currency' => 'PLN',
+        ]],
+    ],
+]);
+PHP
+            );
+            $mSock = @stream_socket_server('tcp://127.0.0.1:0', $mErr, $mErrStr);
+            assertCh(is_resource($mSock), 'picked free port for mock offers server');
+            $mAddr = stream_socket_get_name($mSock, false);
+            fclose($mSock);
+            $mockPort = (int)substr((string)$mAddr, strrpos((string)$mAddr, ':') + 1);
+            $pidM = (int)trim((string)shell_exec(sprintf('php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!', $mockPort, escapeshellarg($mockDir))));
+            try {
+                $mReady = false;
+                for ($i = 0; $i < 25; $i++) {
+                    usleep(80000);
+                    if (is_string(@file_get_contents("http://127.0.0.1:{$mockPort}/api.php?op=offers/channel&channel=x"))) {
+                        $mReady = true;
+                        break;
+                    }
+                }
+                assertCh($mReady, 'mock central offers server started');
+                $dyn = ChannelRouterClient::fetchLivePlans(['router_api_url' => "http://127.0.0.1:{$mockPort}", 'channel_id' => ChannelConfig::CHANNEL_ID]);
+                assertCh($dyn['source'] === 'api.prototypowanie.pl' && (int)$dyn['plans'][0]['net_minor'] === 77700, 'fetchLivePlans applies live central price updates');
+            } finally {
+                if ($pidM > 0) shell_exec("kill {$pidM} 2>/dev/null || true");
+                @unlink($mockDir . '/api.php');
+                @rmdir($mockDir);
+            }
         } finally {
             if ($pidC > 0) shell_exec("kill {$pidC} 2>/dev/null || true");
             if ($pidR > 0) shell_exec("kill {$pidR} 2>/dev/null || true");

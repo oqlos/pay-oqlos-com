@@ -8,12 +8,14 @@ $libDir = getenv('PAY_CHANNEL_LIB_DIR') ?: (is_dir(dirname(__DIR__) . '/pay-oqlo
 
 require_once $libDir . '/ChannelConfig.php';
 require_once $libDir . '/ChannelAuth.php';
+require_once $libDir . '/ChannelRouterClient.php';
 require_once $libDir . '/ChannelStore.php';
 require_once $libDir . '/ChannelRenderer.php';
 
 use Onitok\Channel\ChannelAuth;
 use Onitok\Channel\ChannelConfig;
 use Onitok\Channel\ChannelRenderer;
+use Onitok\Channel\ChannelRouterClient;
 use Onitok\Channel\ChannelStore;
 
 header('Content-Type: text/html; charset=utf-8');
@@ -31,4 +33,5 @@ if ($actor === null) {
     exit;
 }
 $store = new ChannelStore((string)$cfg['db_path']);
-echo ChannelRenderer::renderPortal($cfg, $actor, ChannelConfig::plans(), $store->listByCustomer((string)$actor['email']), ChannelAuth::csrfToken());
+$live = ChannelRouterClient::fetchLivePlans($cfg);
+echo ChannelRenderer::renderPortal($cfg, $actor, $live['plans'], $store->listByCustomer((string)$actor['email']), ChannelAuth::csrfToken());
