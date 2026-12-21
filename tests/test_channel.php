@@ -235,6 +235,24 @@ try {
     sort($euSorted, SORT_STRING);
     assertCh($euCountries === $euSorted, 'supportedEuCountries returns sorted ISO-2 codes');
 
+    // 2a+1. ChannelStore::countByStatus: status => int counts across channel_orders
+    $countDbFile = $tmp . '/store-count.sqlite';
+    $countStore = new ChannelStore($countDbFile);
+    assertCh($countStore->countByStatus() === [], 'countByStatus returns an empty array on an empty table');
+    $countPdo = new PDO('sqlite:' . $countDbFile, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $countActor = ['sub' => 'auth0|count-customer', 'email' => 'count@example.pl'];
+    $countPlan = ['id' => 'plan_count_test', 'name' => 'Count Test Plan', 'mode' => 'payment', 'interval' => 'one_time', 'currency' => 'PLN', 'net_minor' => 5000];
+    $countRoute = ['route' => ['country' => 'PL', 'vat_bps' => 2300, 'selected_provider' => 'przelewy24'], 'routing_source' => 'test'];
+    for ($i = 1; $i <= 6; $i++) {
+        $countStore->createOrder($countActor, $countPlan, ['external_order_id' => 'ch_count_' . $i], $countRoute);
+    }
+    $countPdo->exec("UPDATE channel_orders SET status = 'paid' WHERE id IN ('ch_count_4', 'ch_count_5')");
+    $countPdo->exec("UPDATE channel_orders SET status = 'failed' WHERE id = 'ch_count_6'");
+    assertCh(
+        $countStore->countByStatus() === ['failed' => 1, 'paid' => 2, 'routed' => 3],
+        'countByStatus aggregates status => int counts across the whole channel_orders table'
+    );
+
     // 2b. ChannelStore::listByCustomer: created_at DESC ordering + bounded LIMIT
     $listDbFile = $tmp . '/store-list.sqlite';
     $listStore = new ChannelStore($listDbFile);
