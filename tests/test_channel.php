@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/app/lib/ChannelConfig.php';
+require_once dirname(__DIR__) . '/app/lib/ChannelAuth.php';
 require_once dirname(__DIR__) . '/app/lib/ChannelRouterClient.php';
 require_once dirname(__DIR__) . '/app/lib/ChannelStore.php';
 require_once dirname(__DIR__) . '/app/lib/ChannelRenderer.php';
 
+use Onitok\Channel\ChannelAuth;
 use Onitok\Channel\ChannelConfig;
 use Onitok\Channel\ChannelRenderer;
 use Onitok\Channel\ChannelRouterClient;
@@ -145,6 +147,28 @@ try {
 
         $portalHtml = ChannelRenderer::renderPortal($loadedCfg, ['email' => 'customer@example.pl'], $plans, [], 'csrf_tok');
         assertCh(str_contains($portalHtml, 'id="intentNote"') && str_contains($portalHtml, 'URLSearchParams'), 'portal renders incoming intent handoff banner and plan selector');
+
+        $handoff = ChannelAuth::sanitizeHandoff([
+            'plan' => 'oqlos-pro',
+            'intent' => 'rpay_11223344556677889900aabb',
+            'order' => 'ord_aabbccddeeff00112233',
+        ]);
+        assertCh(
+            count($handoff) === 3
+            && ChannelAuth::buildReturnPath($handoff) === '/?plan=oqlos-pro&intent=rpay_11223344556677889900aabb&order=ord_aabbccddeeff00112233',
+            'sanitizeHandoff & buildReturnPath accept valid plan, intent, order'
+        );
+        $badHandoff = ChannelAuth::sanitizeHandoff([
+            'plan' => '../evil',
+            'intent' => 'javascript:alert(1)',
+            'order' => 'bad',
+        ]);
+        assertCh($badHandoff === [] && ChannelAuth::buildReturnPath($badHandoff) === '/', 'sanitizeHandoff rejects invalid or malicious parameters');
+        $gateHtml = ChannelRenderer::renderLoginGate($loadedCfg, $handoff);
+        assertCh(
+            str_contains($gateHtml, '/api.php?op=auth/login&amp;plan=oqlos-pro&amp;intent=rpay_11223344556677889900aabb&amp;order=ord_aabbccddeeff00112233'),
+            'login gate preserves sanitized handoff parameters in OAuth login URL'
+        );
     } finally {
         if ($pidC > 0) shell_exec("kill {$pidC} 2>/dev/null || true");
         if ($pidR > 0) shell_exec("kill {$pidR} 2>/dev/null || true");

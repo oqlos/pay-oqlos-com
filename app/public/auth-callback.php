@@ -14,8 +14,8 @@ use Onitok\Channel\ChannelConfig;
 
 try {
     $cfg = ChannelConfig::load();
-    ChannelAuth::handleCallback($cfg, $_GET);
-    header('Location: /', true, 302);
+    $dest = ChannelAuth::handleCallback($cfg, $_GET);
+    header('Location: ' . $dest, true, 302);
     exit;
 } catch (\Throwable $e) {
     http_response_code(403);

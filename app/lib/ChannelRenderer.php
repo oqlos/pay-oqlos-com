@@ -14,11 +14,14 @@ final class ChannelRenderer
         return htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
-    public static function renderLoginGate(array $cfg): string
+    public static function renderLoginGate(array $cfg, array $handoff = []): string
     {
         $brand = self::h((string)$cfg['brand']);
         $domain = self::h((string)$cfg['domain']);
         $parent = self::h((string)$cfg['parent_domain']);
+        $cleanHandoff = ChannelAuth::sanitizeHandoff($handoff);
+        $loginHref = '/api.php?op=auth/login' . ($cleanHandoff !== [] ? '&' . http_build_query($cleanHandoff) : '');
+        $loginHrefEsc = self::h($loginHref);
         return <<<HTML
 <!doctype html>
 <html lang="pl">
@@ -41,7 +44,7 @@ final class ChannelRenderer
     <div class="pill">PersonAuth Required &bull; HTTP 401</div>
     <h1>Kanał płatności {$brand} (<span style="color:#38BDF8;">{$domain}</span>)</h1>
     <p>Ten kanał płatności i subskrypcji jest dostępny wyłącznie dla zalogowanych użytkowników. Zaloguj się przez PersonAuth (OTP e-mail), aby zarządzać subskrypcją i przekazać płatność do centralnego routera <strong>api.prototypowanie.pl</strong>.</p>
-    <a class="btn" href="/api.php?op=auth/login">Zaloguj się przez PersonAuth &rarr;</a><br>
+    <a class="btn" href="{$loginHrefEsc}">Zaloguj się przez PersonAuth &rarr;</a><br>
     <a class="back" href="https://{$parent}">&larr; Wróć do {$parent}</a>
   </div>
 </body>

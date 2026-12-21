@@ -42,11 +42,16 @@ try {
         ]);
     }
     if ($op === 'auth/login' && $method === 'GET') {
-        ChannelAuth::beginLogin($cfg, (string)($_GET['plan'] ?? ''));
+        ChannelAuth::beginLogin(
+            $cfg,
+            (string)($_GET['plan'] ?? ''),
+            (string)($_GET['intent'] ?? ''),
+            (string)($_GET['order'] ?? '')
+        );
     }
     if ($op === 'auth/callback' && $method === 'GET') {
-        ChannelAuth::handleCallback($cfg, $_GET);
-        header('Location: /', true, 302);
+        $dest = ChannelAuth::handleCallback($cfg, $_GET);
+        header('Location: ' . $dest, true, 302);
         exit;
     }
     if ($op === 'session' && $method === 'GET') {

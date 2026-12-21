@@ -130,16 +130,46 @@ final class ChannelAuth
         return $decoded;
     }
 
-    public static function beginLogin(array $cfg, string $plan = ''): never
+    public static function sanitizeHandoff(array $query): array
+    {
+        $clean = [];
+        $plan = trim((string)($query['plan'] ?? ''));
+        if ($plan !== '' && preg_match('/^[a-z0-9-]{1,40}$/', $plan) === 1) {
+            $clean['plan'] = $plan;
+        }
+        $intent = trim((string)($query['intent'] ?? ''));
+        if ($intent !== '' && preg_match('/^rpay_[a-f0-9]{16,40}$/i', $intent) === 1) {
+            $clean['intent'] = $intent;
+        }
+        $order = trim((string)($query['order'] ?? ''));
+        if ($order !== '' && preg_match('/^ord_[a-f0-9]{16,32}$/i', $order) === 1) {
+            $clean['order'] = $order;
+        }
+        return $clean;
+    }
+
+    public static function buildReturnPath(array $handoff): string
+    {
+        $clean = self::sanitizeHandoff($handoff);
+        return $clean === [] ? '/' : '/?' . http_build_query($clean);
+    }
+
+    public static function beginLogin(array $cfg, string $plan = '', string $intent = '', string $order = ''): never
     {
         self::startSession();
         $issuer = (string)$cfg['personauth_issuer'];
         $state = self::b64url(random_bytes(32));
         $verifier = self::b64url(random_bytes(48));
+        $handoff = self::sanitizeHandoff([
+            'plan' => $plan,
+            'intent' => $intent,
+            'order' => $order,
+        ]);
         $_SESSION['oauth_flow'] = [
             'state' => $state,
             'verifier' => $verifier,
-            'plan' => preg_match('/^[a-z0-9-]{1,40}$/', $plan) === 1 ? $plan : '',
+            'plan' => (string)($handoff['plan'] ?? ''),
+            'handoff' => $handoff,
             'exp' => time() + 300,
         ];
         $authUrl = $issuer . '/oauth/authorize?' . http_build_query([
@@ -212,7 +242,10 @@ final class ChannelAuth
             } catch (\Throwable) {
             }
         }
-        return (string)($flow['plan'] ?? '');
+        $handoff = is_array($flow['handoff'] ?? null)
+            ? $flow['handoff']
+            : ['plan' => (string)($flow['plan'] ?? '')];
+        return self::buildReturnPath($handoff);
     }
 
     public static function logout(): void

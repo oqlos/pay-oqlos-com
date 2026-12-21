@@ -27,7 +27,7 @@ $cfg = ChannelConfig::load();
 $actor = ChannelAuth::actor($cfg);
 if ($actor === null) {
     http_response_code(401);
-    echo ChannelRenderer::renderLoginGate($cfg);
+    echo ChannelRenderer::renderLoginGate($cfg, ChannelAuth::sanitizeHandoff($_GET));
     exit;
 }
 $store = new ChannelStore((string)$cfg['db_path']);
