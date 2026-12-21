@@ -215,13 +215,7 @@ try {
             $sendJson(400, ['ok' => false, 'error' => 'Wymagane poprawne ciało JSON.']);
         }
         $planId = trim((string)($body['plan_id'] ?? ''));
-        $selected = null;
-        foreach (ChannelConfig::plans() as $p) {
-            if ($p['id'] === $planId) {
-                $selected = $p;
-                break;
-            }
-        }
+        $selected = ChannelConfig::findPlan($planId);
         if ($selected === null) {
             $sendJson(422, ['ok' => false, 'error' => 'Nieznany plan.']);
         }

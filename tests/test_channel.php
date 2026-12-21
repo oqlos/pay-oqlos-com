@@ -153,6 +153,21 @@ try {
     assertCh(ChannelConfig::findPlan('dsllm-lab-x') === null, 'findPlan returns null for an unknown plan id');
     assertCh(ChannelConfig::findPlan('') === null, 'findPlan returns null for an empty plan id');
 
+    // 1b+1. orders/create resolves plans via a single ChannelConfig::findPlan call and keeps the identical 422 on unknown plans
+    $apiSource = (string)file_get_contents(dirname(__DIR__) . '/app/public/api.php');
+    assertCh(
+        str_contains($apiSource, '$selected = ChannelConfig::findPlan($planId);'),
+        'orders/create resolves the selected plan via a single ChannelConfig::findPlan($planId) call'
+    );
+    assertCh(
+        !str_contains($apiSource, 'foreach (ChannelConfig::plans() as $p)'),
+        'orders/create no longer hand-rolls plan lookup with a foreach over ChannelConfig::plans()'
+    );
+    assertCh(
+        str_contains($apiSource, "\$sendJson(422, ['ok' => false, 'error' => 'Nieznany plan.']);"),
+        'orders/create keeps the identical 422 Nieznany plan response for unknown plan ids'
+    );
+
     // 1c. healthz exposes plans_count and the oqlos.pay-channel/v1 schema id
     $healthzRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], [], $sessDir);
     $healthzJson = json_decode((string)$healthzRes['body'], true);
