@@ -115,7 +115,7 @@ try {
     }
     if ($op === 'catalog' && $method === 'GET') {
         $live = ChannelRouterClient::fetchLivePlans($cfg);
-        $sendJson(200, [
+        $sendCacheableJson([
             'ok' => true,
             'channel_id' => $cfg['channel_id'],
             'domain' => $cfg['domain'],

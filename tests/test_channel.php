@@ -450,7 +450,26 @@ try {
 
             $catRaw = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=catalog", false, $ctx401);
             $catData = json_decode($catRaw, true);
-            assertCh(str_contains($http_response_header[0] ?? '', '200') && ($catData['ok'] ?? false) === true && count($catData['plans'] ?? []) >= 1, 'public GET /api.php?op=catalog returns 200 with plans');
+            $catEtag = '';
+            $catCc = '';
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'ETag:') === 0) {
+                    $catEtag = trim(substr($hdr, 5));
+                } elseif (stripos($hdr, 'Cache-Control:') === 0) {
+                    $catCc = strtolower($hdr);
+                }
+            }
+            assertCh(
+                str_contains($http_response_header[0] ?? '', '200')
+                && ($catData['ok'] ?? false) === true
+                && count($catData['plans'] ?? []) >= 1
+                && $catEtag === '"' . hash('sha256', $catRaw) . '"'
+                && str_contains($catCc, 'public') && str_contains($catCc, 'max-age=60'),
+                'public GET /api.php?op=catalog returns 200 with deterministic SHA-256 ETag and public Cache-Control'
+            );
+            $ctxCat304 = stream_context_create(['http' => ['ignore_errors' => true, 'header' => "If-None-Match: {$catEtag}\r\n"]]);
+            $cat304Body = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=catalog", false, $ctxCat304);
+            assertCh(str_contains($http_response_header[0] ?? '', '304') && $cat304Body === '', 'GET /api.php?op=catalog returns 304 Not Modified on matching If-None-Match');
 
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=plans", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=plans returns 401');
@@ -698,6 +717,21 @@ PHP
 
         $idxRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/index.php', [], $cEnv, $sessDir);
         assertCh($idxRes['status'] === 401 && str_contains($idxRes['body'], 'pay.oqlos.com'), 'unauthenticated GET / returns 401 without loopback');
+
+        $catCliRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'catalog'], $cEnv, $sessDir);
+        $catCliData = json_decode($catCliRes['body'], true);
+        assertCh(
+            $catCliRes['status'] === 200
+            && is_array($catCliData)
+            && ($catCliData['ok'] ?? false) === true
+            && count($catCliData['plans'] ?? []) >= 1,
+            'public GET /api.php?op=catalog returns 200 with plans without loopback'
+        );
+        $catCliEtag = '"' . hash('sha256', $catCliRes['body']) . '"';
+        $catCli304 = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'catalog'], $cEnv, $sessDir, ['HTTP_IF_NONE_MATCH' => $catCliEtag]);
+        assertCh($catCli304['status'] === 304 && $catCli304['body'] === '', 'channel catalog honors HTTP_IF_NONE_MATCH 304 without loopback');
+        $catCliMismatch = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'catalog'], $cEnv, $sessDir, ['HTTP_IF_NONE_MATCH' => '"mismatch"']);
+        assertCh($catCliMismatch['status'] === 200, 'channel catalog returns 200 on mismatched If-None-Match without loopback');
 
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'plans'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=plans returns 401 without loopback');
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'company/lookup', 'nip' => '5252344078'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=company/lookup returns 401 without loopback');
