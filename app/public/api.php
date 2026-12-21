@@ -156,6 +156,7 @@ try {
     if ($op === 'company/lookup') {
         $body = [];
         if ($method === 'POST') {
+            ChannelAuth::requireCsrf();
             $raw = (string)file_get_contents('php://input', false, null, 0, 8192);
             $decoded = json_decode($raw, true);
             $body = is_array($decoded) ? $decoded : [];
@@ -167,6 +168,11 @@ try {
         $sendJson(200, ChannelRouterClient::lookupCompany($cfg, $nip, $cc));
     }
     if ($op === 'route') {
+        if ($method === 'POST') {
+            ChannelAuth::requireCsrf();
+        } elseif ($method !== 'GET') {
+            $sendJson(405, ['ok' => false, 'error' => 'Wymagana metoda GET lub POST.']);
+        }
         $raw = $method === 'POST' ? (string)file_get_contents('php://input', false, null, 0, 16384) : '';
         $body = $method === 'POST' ? (json_decode($raw, true) ?: []) : $_GET;
         $route = ChannelRouterClient::localGeoFallback(

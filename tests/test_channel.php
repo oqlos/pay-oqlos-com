@@ -643,6 +643,25 @@ try {
                 'authenticated GET /api.php?op=orders/receipt&format=html serves safe static HTML receipt with security headers'
             );
 
+            $ctxAuthPost = stream_context_create([
+                'http' => [
+                    'method' => 'POST',
+                    'ignore_errors' => true,
+                    'header' => "Cookie: pay_pay_oqlos_com={$httpSid}\r\nContent-Type: application/json\r\n",
+                    'content' => '{"nip":"5252344078"}',
+                ],
+            ]);
+            @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=company/lookup", false, $ctxAuthPost);
+            assertCh(str_contains($http_response_header[0] ?? '', '403'), 'authenticated POST /api.php?op=company/lookup without CSRF returns 403');
+            @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=route", false, $ctxAuthPost);
+            assertCh(str_contains($http_response_header[0] ?? '', '403'), 'authenticated POST /api.php?op=route without CSRF returns 403');
+            $httpGetRouteRaw = (string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=route&country=PL&mode=subscription&currency=PLN", false, $ctxAuth);
+            $httpGetRoute = json_decode($httpGetRouteRaw, true);
+            assertCh(
+                str_contains($http_response_header[0] ?? '', '200') && ($httpGetRoute['ok'] ?? false) === true && is_array($httpGetRoute['route'] ?? null),
+                'authenticated GET /api.php?op=route still returns 200 without CSRF headers'
+            );
+
             $mockDir = $tmp . '/mock-offers';
             mkdir($mockDir, 0700, true);
             file_put_contents($mockDir . '/api.php', <<<'PHP'
@@ -890,6 +909,34 @@ PHP
         ['HTTP_COOKIE' => 'pay_pay_oqlos_com=' . $otherSid]
     );
     assertCh($cliForeignRec['status'] === 404, 'authenticated foreign caller receives 404 on orders/receipt&format=html');
+    $cliPostLookup = $invokeLocalPhp(
+        dirname(__DIR__) . '/app/public/api.php',
+        ['op' => 'company/lookup'],
+        $cliEnv,
+        $sessDir,
+        ['REQUEST_METHOD' => 'POST', 'HTTP_COOKIE' => 'pay_pay_oqlos_com=' . $cliSid]
+    );
+    assertCh($cliPostLookup['status'] === 403, 'authenticated CLI POST /api.php?op=company/lookup without CSRF returns 403');
+    $cliPostRoute = $invokeLocalPhp(
+        dirname(__DIR__) . '/app/public/api.php',
+        ['op' => 'route'],
+        $cliEnv,
+        $sessDir,
+        ['REQUEST_METHOD' => 'POST', 'HTTP_COOKIE' => 'pay_pay_oqlos_com=' . $cliSid]
+    );
+    assertCh($cliPostRoute['status'] === 403, 'authenticated CLI POST /api.php?op=route without CSRF returns 403');
+    $cliGetRoute = $invokeLocalPhp(
+        dirname(__DIR__) . '/app/public/api.php',
+        ['op' => 'route', 'country' => 'PL', 'mode' => 'subscription', 'currency' => 'PLN'],
+        $cliEnv,
+        $sessDir,
+        ['HTTP_COOKIE' => 'pay_pay_oqlos_com=' . $cliSid]
+    );
+    $cliGetRouteJson = json_decode((string)$cliGetRoute['body'], true);
+    assertCh(
+        $cliGetRoute['status'] === 200 && ($cliGetRouteJson['ok'] ?? false) === true && is_array($cliGetRouteJson['route'] ?? null),
+        'authenticated CLI GET /api.php?op=route returns 200'
+    );
     $foreignOwned = strtolower((string)$loadedRecOrder['customer_email']) === 'other@example.pl' || (string)$loadedRecOrder['customer_sub'] === 'pa_other';
     assertCh(!$foreignOwned, 'ownership isolation blocks foreign actor receipt access');
 
