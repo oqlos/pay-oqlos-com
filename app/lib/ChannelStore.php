@@ -110,6 +110,18 @@ SQL);
         return is_array($row) ? $row : null;
     }
 
+    /**
+     * Read-only existence check: true when getOrder($orderId) finds a persisted row,
+     * false for empty or unknown order IDs.
+     */
+    public function hasOrder(string $orderId): bool
+    {
+        if ($orderId === '') {
+            return false;
+        }
+        return $this->getOrder($orderId) !== null;
+    }
+
     public static function buildReceipt(array $order, array $cfg): array
     {
         $geo = json_decode((string)($order['geo_route_json'] ?? '{}'), true);

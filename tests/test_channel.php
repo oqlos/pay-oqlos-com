@@ -206,6 +206,24 @@ try {
         assertCh(ChannelAuth::maskEmail($badEmail) === '', 'maskEmail returns empty string for invalid email');
     }
 
+    // 1b+4. ChannelStore::hasOrder read-only existence check (true only for persisted order ids)
+    $hasStore = new ChannelStore($tmp . '/has-order.sqlite');
+    assertCh($hasStore->hasOrder('') === false, 'hasOrder returns false for an empty order id');
+    assertCh($hasStore->hasOrder('ch_unknown_order_0000') === false, 'hasOrder returns false for an unknown order id');
+    $hasOrderRow = $hasStore->createOrder(
+        ['sub' => 'auth0|has-order-test', 'email' => 'has-order@example.pl'],
+        ChannelConfig::findPlan('dsllm-lab'),
+        ['external_order_id' => 'ord_has_order_0001'],
+        ['route' => ['vat_bps' => 2300, 'country' => 'PL', 'selected_provider' => 'przelewy24']]
+    );
+    assertCh(($hasOrderRow['id'] ?? '') === 'ord_has_order_0001', 'createOrder persists the order probed by hasOrder');
+    assertCh($hasStore->hasOrder('ord_has_order_0001') === true, 'hasOrder returns true for a persisted order id');
+    assertCh($hasStore->hasOrder('ORD_HAS_ORDER_0001') === false, 'hasOrder matches order ids case-sensitively');
+    assertCh(
+        $hasStore->getOrder('ord_has_order_0001') == $hasOrderRow && $hasStore->countByStatus() === ['routed' => 1],
+        'hasOrder stays read-only and leaves the stored row and status counts unchanged'
+    );
+
     // 1c. healthz exposes plans_count and the oqlos.pay-channel/v1 schema id
     $healthzRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], [], $sessDir);
     $healthzJson = json_decode((string)$healthzRes['body'], true);
