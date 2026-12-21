@@ -12,6 +12,8 @@ use RuntimeException;
  */
 final class ChannelStore
 {
+    private const MAX_LIST_LIMIT = 100;
+
     private PDO $pdo;
 
     public function __construct(string $dbPath)
@@ -176,10 +178,18 @@ SQL);
         return implode("\r\n", $lines) . "\r\n";
     }
 
-    public function listByCustomer(string $email): array
+    /**
+     * List one customer's orders newest-first with a bounded LIMIT (1..self::MAX_LIST_LIMIT).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listByCustomer(string $email, int $limit = self::MAX_LIST_LIMIT): array
     {
-        $stmt = $this->pdo->prepare('SELECT * FROM channel_orders WHERE lower(customer_email) = lower(:e) ORDER BY created_at DESC');
-        $stmt->execute([':e' => $email]);
+        $limit = max(1, min(self::MAX_LIST_LIMIT, $limit));
+        $stmt = $this->pdo->prepare('SELECT * FROM channel_orders WHERE lower(customer_email) = lower(:e) ORDER BY created_at DESC LIMIT :lim');
+        $stmt->bindValue(':e', $email, PDO::PARAM_STR);
+        $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
+        $stmt->execute();
         return $stmt->fetchAll() ?: [];
     }
 

@@ -123,6 +123,48 @@ try {
         );
     }
 
+    // 2b. ChannelStore::listByCustomer: created_at DESC ordering + bounded LIMIT
+    $listDbFile = $tmp . '/store-list.sqlite';
+    $listStore = new ChannelStore($listDbFile);
+    $listPdo = new PDO('sqlite:' . $listDbFile, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $listActor = ['sub' => 'auth0|list-customer', 'email' => 'list@example.pl'];
+    $listPlan = ['id' => 'plan_list_test', 'name' => 'List Test Plan', 'mode' => 'subscription', 'interval' => 'month', 'currency' => 'PLN', 'net_minor' => 10000];
+    $listRoute = ['route' => ['country' => 'PL', 'vat_bps' => 2300, 'selected_provider' => 'stripe'], 'routing_source' => 'test'];
+    for ($i = 1; $i <= 105; $i++) {
+        $listId = sprintf('ch_list_%03d', $i);
+        $listStore->createOrder($listActor, $listPlan, ['external_order_id' => $listId], $listRoute);
+        $listPdo->exec(sprintf("UPDATE channel_orders SET created_at = '%s' WHERE id = '%s'", gmdate('c', 1704067200 + $i), $listId));
+    }
+    $listStore->createOrder(['sub' => 'auth0|other', 'email' => 'other@example.pl'], $listPlan, ['external_order_id' => 'ch_list_other'], $listRoute);
+    $listPdo->exec("UPDATE channel_orders SET created_at = '2999-01-01T00:00:00+00:00' WHERE id = 'ch_list_other'");
+
+    $listDefault = $listStore->listByCustomer('LIST@example.pl');
+    assertCh(count($listDefault) === 100, 'listByCustomer default bound caps result at 100 of 105 matching orders');
+    $listTs = array_column($listDefault, 'created_at');
+    $listTsSorted = $listTs;
+    rsort($listTsSorted, SORT_STRING);
+    assertCh($listTs === $listTsSorted && count(array_unique($listTs)) === 100, 'listByCustomer returns strictly newest-first created_at DESC ordering');
+    assertCh(
+        ($listDefault[0]['id'] ?? '') === 'ch_list_105' && ($listDefault[99]['id'] ?? '') === 'ch_list_006'
+        && !in_array('ch_list_other', array_column($listDefault, 'id'), true),
+        'listByCustomer keeps the newest 100 rows for the case-insensitive email match only'
+    );
+
+    $listTwo = $listStore->listByCustomer('list@example.pl', 2);
+    assertCh(
+        count($listTwo) === 2 && ($listTwo[0]['id'] ?? '') === 'ch_list_105' && ($listTwo[1]['id'] ?? '') === 'ch_list_104',
+        'listByCustomer honors an explicit small LIMIT with newest-first ordering'
+    );
+    $listClampedLow = $listStore->listByCustomer('list@example.pl', 0);
+    assertCh(count($listClampedLow) === 1 && ($listClampedLow[0]['id'] ?? '') === 'ch_list_105', 'listByCustomer clamps LIMIT 0 up to 1');
+    $listClampedNeg = $listStore->listByCustomer('list@example.pl', -7);
+    assertCh(count($listClampedNeg) === 1 && ($listClampedNeg[0]['id'] ?? '') === 'ch_list_105', 'listByCustomer clamps a negative LIMIT up to 1');
+    $listClampedHigh = $listStore->listByCustomer('list@example.pl', PHP_INT_MAX);
+    assertCh(count($listClampedHigh) === 100, 'listByCustomer clamps an oversized LIMIT down to 100');
+
+    $listOther = $listStore->listByCustomer('other@example.pl');
+    assertCh(count($listOther) === 1 && ($listOther[0]['id'] ?? '') === 'ch_list_other', 'listByCustomer filters strictly by customer email');
+
     // 3. Spin up local api.prototypowanie.pl + this channel server and verify 401 gate + live routing
     $secret = 'ch_secret_' . bin2hex(random_bytes(6));
     $routerCfgFile = $tmp . '/router.config.php';
