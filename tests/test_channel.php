@@ -168,6 +168,14 @@ try {
         'orders/create keeps the identical 422 Nieznany plan response for unknown plan ids'
     );
 
+    // 1b+2. ChannelAuth::isSafeOrderId: pure identifier gate ([A-Za-z0-9_-], length 4..64)
+    foreach (['ord_0123456789abcdef', 'rpay_0123456789abcdef0123', 'ab_-', 'CH_list-0042', str_repeat('a', 64)] as $safeId) {
+        assertCh(ChannelAuth::isSafeOrderId($safeId) === true, 'isSafeOrderId accepts ' . json_encode($safeId));
+    }
+    foreach (['', 'abc', str_repeat('a', 65), '../etc/passwd', 'ord_123/../x', 'ord 1234', "ord_1234\n", "ord_1234\t", "ord_1234\0", 'ord/1234', 'ord\\1234'] as $badId) {
+        assertCh(ChannelAuth::isSafeOrderId($badId) === false, 'isSafeOrderId rejects ' . json_encode($badId));
+    }
+
     // 1c. healthz exposes plans_count and the oqlos.pay-channel/v1 schema id
     $healthzRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], [], $sessDir);
     $healthzJson = json_decode((string)$healthzRes['body'], true);
