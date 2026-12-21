@@ -63,6 +63,8 @@ try {
             'domain' => $cfg['domain'],
             'auth_required' => true,
             'router_api_url' => $cfg['router_api_url'],
+            'plans_count' => count(ChannelConfig::plans()),
+            'schema' => 'oqlos.pay-channel/v1',
         ]);
     }
     if ($op === 'security' && $method === 'GET') {

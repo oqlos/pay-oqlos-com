@@ -145,6 +145,22 @@ try {
     assertCh(ChannelConfig::findPlan('dsllm-lab-x') === null, 'findPlan returns null for an unknown plan id');
     assertCh(ChannelConfig::findPlan('') === null, 'findPlan returns null for an empty plan id');
 
+    // 1c. healthz exposes plans_count and the oqlos.pay-channel/v1 schema id
+    $healthzRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], [], $sessDir);
+    $healthzJson = json_decode((string)$healthzRes['body'], true);
+    assertCh(
+        $healthzRes['status'] === 200 && is_array($healthzJson) && ($healthzJson['ok'] ?? false) === true,
+        'healthz returns 200 with an ok=true JSON payload'
+    );
+    assertCh(
+        ($healthzJson['plans_count'] ?? null) === count(ChannelConfig::plans()),
+        'healthz exposes plans_count equal to count(ChannelConfig::plans())'
+    );
+    assertCh(
+        ($healthzJson['schema'] ?? null) === 'oqlos.pay-channel/v1',
+        'healthz exposes schema oqlos.pay-channel/v1'
+    );
+
     // 2. Geo fallback routing rules (PL / EU-27 VAT-UE / non-EU exports)
     $plSub = ChannelRouterClient::localGeoFallback('PL', 'subscription', 'PLN', '5250001009');
     $plPay = ChannelRouterClient::localGeoFallback('PL', 'payment', 'PLN', '5250001009');
