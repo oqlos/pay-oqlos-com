@@ -142,6 +142,9 @@ try {
             $badNipErr = $e->getCode();
         }
         assertCh($badNipErr === 422, 'invalid NIP rejected with 422 from central router');
+
+        $portalHtml = ChannelRenderer::renderPortal($loadedCfg, ['email' => 'customer@example.pl'], $plans, [], 'csrf_tok');
+        assertCh(str_contains($portalHtml, 'id="intentNote"') && str_contains($portalHtml, 'URLSearchParams'), 'portal renders incoming intent handoff banner and plan selector');
     } finally {
         if ($pidC > 0) shell_exec("kill {$pidC} 2>/dev/null || true");
         if ($pidR > 0) shell_exec("kill {$pidR} 2>/dev/null || true");

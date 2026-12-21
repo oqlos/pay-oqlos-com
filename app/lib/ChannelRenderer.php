@@ -99,6 +99,7 @@ HTML;
     </header>
     <div class="card">
       <h1>Wybierz plan / subskrypcję</h1>
+      <div id="intentNote" class="status-note ok" style="display:none;margin-bottom:14px;"></div>
       <p class="sub">Kanał przekazuje intencję płatności z Twoim krajem rozliczeniowym do centralnego routera <strong>api.prototypowanie.pl</strong>.</p>
       <form id="chForm">
         <label>Plan</label><select id="planSel"></select>
@@ -177,6 +178,19 @@ HTML;
       sel.innerHTML = PLANS.map(function (p) {
         return '<option value="' + p.id + '">' + p.name + ' (' + (p.net_minor/100).toFixed(2) + ' ' + p.currency + ' / ' + p.interval + ')</option>';
       }).join('');
+      var qs = new URLSearchParams(window.location.search);
+      var qPlan = qs.get('plan') || '';
+      if (qPlan && Array.prototype.some.call(sel.options, function (opt) { return opt.value === qPlan; })) {
+        sel.value = qPlan;
+      }
+      var qIntent = qs.get('intent') || '';
+      var qOrder = qs.get('order') || '';
+      var intentNote = document.getElementById('intentNote');
+      if (intentNote && /^rpay_[a-f0-9]{16,40}$/i.test(qIntent)) {
+        intentNote.textContent = 'Przekazana intencja z portalu klienta: ' + qIntent
+          + (/^ord_[a-f0-9]{16,32}$/i.test(qOrder) ? ' (zamówienie ' + qOrder + ')' : '');
+        intentNote.style.display = 'block';
+      }
       function setVatStatus(cls, text) {
         if (!vatStatus) return;
         vatStatus.className = 'status-note' + (cls ? (' ' + cls) : '');
