@@ -258,6 +258,25 @@ try {
         'healthz exposes schema oqlos.pay-channel/v1'
     );
 
+    // 1d. ChannelRouterClient::isEuCountry pure ISO-3166-1 alpha-2 EU membership check
+    foreach (ChannelRouterClient::supportedEuCountries() as $euCc) {
+        assertCh(ChannelRouterClient::isEuCountry($euCc) === true, 'isEuCountry accepts ' . $euCc);
+    }
+    assertCh(
+        ChannelRouterClient::isEuCountry(' de ') === true
+        && ChannelRouterClient::isEuCountry('fr') === true
+        && ChannelRouterClient::isEuCountry('pL') === true
+        && ChannelRouterClient::isEuCountry("\tIE\n") === true,
+        'isEuCountry trims and uppercases the input before matching'
+    );
+    foreach (['', '   ', 'US', 'CH', 'GB', 'XX', 'DEU', 'D'] as $nonEuCc) {
+        assertCh(ChannelRouterClient::isEuCountry($nonEuCc) === false, 'isEuCountry rejects ' . json_encode($nonEuCc));
+    }
+    assertCh(
+        count(ChannelRouterClient::supportedEuCountries()) === 27,
+        'isEuCountry stays pure and leaves supportedEuCountries unchanged (EU-27 including PL)'
+    );
+
     // 2. Geo fallback routing rules (PL / EU-27 VAT-UE / non-EU exports)
     $plSub = ChannelRouterClient::localGeoFallback('PL', 'subscription', 'PLN', '5250001009');
     $plPay = ChannelRouterClient::localGeoFallback('PL', 'payment', 'PLN', '5250001009');

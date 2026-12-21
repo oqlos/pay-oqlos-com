@@ -33,6 +33,15 @@ final class ChannelRouterClient
         return preg_match('/^[A-Z]{3}$/', $clean) === 1 ? $clean : 'PLN';
     }
 
+    /**
+     * Pure EU country membership check: trims and uppercases the ISO-3166-1 alpha-2
+     * country code and matches it strictly against the supported EU country list.
+     */
+    public static function isEuCountry(string $countryCode): bool
+    {
+        return in_array(strtoupper(trim($countryCode)), self::supportedEuCountries(), true);
+    }
+
     public static function sign(string $ts, string $raw, string $secret): string
     {
         return hash_hmac('sha256', $ts . '.' . $raw, $secret);
