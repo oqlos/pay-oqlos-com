@@ -182,4 +182,42 @@ SQL);
         $stmt->execute([':e' => $email]);
         return $stmt->fetchAll() ?: [];
     }
+
+    /**
+     * Aggregate order counts and net/vat/gross totals per status for one customer email.
+     *
+     * @return array<string, mixed>
+     */
+    public function summarizeByCustomer(string $email): array
+    {
+        $stmt = $this->pdo->prepare(<<<SQL
+SELECT status,
+    COUNT(*) AS order_count,
+    COALESCE(SUM(net_minor), 0) AS net_total,
+    COALESCE(SUM(vat_minor), 0) AS vat_total,
+    COALESCE(SUM(gross_minor), 0) AS gross_total
+FROM channel_orders
+WHERE lower(customer_email) = lower(:e)
+GROUP BY status
+ORDER BY status ASC
+SQL);
+        $stmt->execute([':e' => $email]);
+        $byStatus = [];
+        $totals = ['order_count' => 0, 'net_total' => 0, 'vat_total' => 0, 'gross_total' => 0];
+        foreach ($stmt->fetchAll() ?: [] as $row) {
+            $entry = [
+                'status' => (string)($row['status'] ?? ''),
+                'order_count' => (int)($row['order_count'] ?? 0),
+                'net_total' => (int)($row['net_total'] ?? 0),
+                'vat_total' => (int)($row['vat_total'] ?? 0),
+                'gross_total' => (int)($row['gross_total'] ?? 0),
+            ];
+            $byStatus[$entry['status']] = $entry;
+            $totals['order_count'] += $entry['order_count'];
+            $totals['net_total'] += $entry['net_total'];
+            $totals['vat_total'] += $entry['vat_total'];
+            $totals['gross_total'] += $entry['gross_total'];
+        }
+        return ['by_status' => $byStatus, 'totals' => $totals];
+    }
 }

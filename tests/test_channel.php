@@ -164,6 +164,8 @@ try {
 
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/export.csv", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=orders/export.csv returns 401');
+            @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/summary", false, $ctx401);
+            assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=orders/summary returns 401');
 
             $oaJson = json_decode((string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=openapi"), true);
             assertCh(
@@ -234,6 +236,7 @@ try {
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'company/lookup', 'nip' => '5252344078'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=company/lookup returns 401 without loopback');
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'orders/receipt', 'id' => 'ch_test_001'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=orders/receipt returns 401 without loopback');
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'orders/export.csv'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=orders/export.csv returns 401 without loopback');
+        assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'orders/summary'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=orders/summary returns 401 without loopback');
 
         $oaRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'openapi'], $cEnv, $sessDir);
         $oaJson = json_decode($oaRes['body'], true);
@@ -252,6 +255,33 @@ try {
     assertCh(ChannelStore::escapeCsvCell('-2') === "'-2", 'CSV formula - escaped');
     assertCh(ChannelStore::escapeCsvCell('@foo') === "'@foo", 'CSV formula @ escaped');
     assertCh(ChannelStore::escapeCsvCell('ACME, "Sp."') === '"ACME, ""Sp."""', 'CSV quotes/commas escaped');
+    $sumStore = new ChannelStore($tmp . '/unit-summary.sqlite');
+    $sumActor = ['sub' => 'auth0|unit-summary', 'email' => 'summary.buyer@example.pl'];
+    $sumRoute = [
+        'routing_source' => 'unit-test',
+        'route' => ['country' => 'PL', 'vat_bps' => 2300, 'currency' => 'PLN', 'selected_provider' => 'stripe'],
+        'intent' => ['id' => 'pi_unit_summary'],
+    ];
+    $sumStore->createOrder($sumActor, $plans[0], [], $sumRoute);
+    $sumStore->createOrder($sumActor, $plans[0], [], $sumRoute);
+    $sumStore->createOrder(['sub' => 'auth0|unit-summary-other', 'email' => 'other.buyer@example.pl'], $plans[0], [], $sumRoute);
+    $unitSummary = $sumStore->summarizeByCustomer('SUMMARY.BUYER@EXAMPLE.PL');
+    $expectedNet = 2 * (int)$plans[0]['net_minor'];
+    $expectedVat = 2 * (int)round(((int)$plans[0]['net_minor']) * 0.23);
+    $expectedGross = $expectedNet + $expectedVat;
+    assertCh(
+        ($unitSummary['totals']['order_count'] ?? -1) === 2
+        && ($unitSummary['totals']['net_total'] ?? -1) === $expectedNet
+        && ($unitSummary['totals']['vat_total'] ?? -1) === $expectedVat
+        && ($unitSummary['totals']['gross_total'] ?? -1) === $expectedGross
+        && ($unitSummary['by_status']['routed']['order_count'] ?? -1) === 2
+        && ($unitSummary['by_status']['routed']['net_total'] ?? -1) === $expectedNet
+        && ($unitSummary['by_status']['routed']['vat_total'] ?? -1) === $expectedVat
+        && ($unitSummary['by_status']['routed']['gross_total'] ?? -1) === $expectedGross,
+        'summarizeByCustomer aggregates order counts and net/vat/gross totals by status for one customer'
+    );
+    $emptySummary = $sumStore->summarizeByCustomer('nobody@example.pl');
+    assertCh($emptySummary['totals']['order_count'] === 0 && $emptySummary['totals']['gross_total'] === 0 && $emptySummary['by_status'] === [], 'summarizeByCustomer returns zeroed totals for unknown customer');
 
     $unitStore = new ChannelStore($tmp . '/unit-receipt.sqlite');
     $createdRecOrder = $unitStore->createOrder(

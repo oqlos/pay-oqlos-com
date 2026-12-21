@@ -61,6 +61,7 @@ try {
                 '/api.php?op=company/lookup' => ['get' => ['summary' => 'Lookup company VAT/NIP via central router']],
                 '/api.php?op=route' => ['post' => ['summary' => 'Preview geo/provider routing decision']],
                 '/api.php?op=orders' => ['get' => ['summary' => 'List customer payment channel orders']],
+                '/api.php?op=orders/summary' => ['get' => ['summary' => 'Aggregate customer order counts and net/vat/gross totals by status']],
                 '/api.php?op=orders/create' => ['post' => ['summary' => 'Create routed payment intent and channel order']],
                 '/api.php?op=orders/receipt' => ['get' => ['summary' => 'Fetch structured oqlos.pay-receipt/v1 JSON receipt']],
                 '/api.php?op=orders/export.csv' => ['get' => ['summary' => 'Export customer channel orders as RFC-4180 CSV']],
@@ -124,6 +125,9 @@ try {
 
     if ($op === 'orders' && $method === 'GET') {
         $sendJson(200, ['ok' => true, 'items' => $store->listByCustomer((string)$actor['email'])]);
+    }
+    if ($op === 'orders/summary' && $method === 'GET') {
+        $sendJson(200, ['ok' => true, 'summary' => $store->summarizeByCustomer((string)$actor['email'])]);
     }
     if ($op === 'orders/receipt' && $method === 'GET') {
         $id = trim((string)($_GET['id'] ?? ''));
