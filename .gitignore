@@ -3,3 +3,5 @@
 *.sqlite-shm
 channel.config.php
 .DS_Store
+.planfile/
+.koru/
