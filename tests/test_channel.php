@@ -83,6 +83,28 @@ try {
     $portalHtml = ChannelRenderer::renderPortal($cfg, ['email' => 'buyer@example.pl'], ChannelConfig::plans(), [], 'csrf');
     assertCh(str_contains($portalHtml, 'id="lookupVatBtn"') && str_contains($portalHtml, 'id="vatStatus"') && str_contains($portalHtml, 'id="nameIn"') && str_contains($portalHtml, 'id="addrIn"') && str_contains($portalHtml, 'IE — Irlandia'), 'portal UI includes VAT autocomplete and full EU countries');
 
+    // 1b. ChannelConfig::findPlan exact match + unknown plan returns null
+    $expectedLabPlan = [
+        'id' => 'dsllm-lab',
+        'name' => 'OqlOS / DSLLM Lab License',
+        'mode' => 'payment',
+        'interval' => 'one_time',
+        'net_minor' => 290000,
+        'currency' => 'PLN',
+    ];
+    assertCh(ChannelConfig::findPlan('dsllm-lab') === $expectedLabPlan, 'findPlan returns the exact dsllm-lab plan array');
+    $expectedSubPlan = [
+        'id' => 'dsllm-sub',
+        'name' => 'OqlOS Cloud Scenario Support',
+        'mode' => 'subscription',
+        'interval' => 'month',
+        'net_minor' => 29900,
+        'currency' => 'PLN',
+    ];
+    assertCh(ChannelConfig::findPlan('dsllm-sub') === $expectedSubPlan, 'findPlan returns the exact dsllm-sub plan array');
+    assertCh(ChannelConfig::findPlan('dsllm-lab-x') === null, 'findPlan returns null for an unknown plan id');
+    assertCh(ChannelConfig::findPlan('') === null, 'findPlan returns null for an empty plan id');
+
     // 2. Geo fallback routing rules (PL / EU-27 VAT-UE / non-EU exports)
     $plSub = ChannelRouterClient::localGeoFallback('PL', 'subscription', 'PLN', '5250001009');
     $plPay = ChannelRouterClient::localGeoFallback('PL', 'payment', 'PLN', '5250001009');

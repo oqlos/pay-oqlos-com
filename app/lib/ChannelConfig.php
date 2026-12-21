@@ -72,4 +72,15 @@ JSON;
         $decoded = json_decode($json, true);
         return is_array($decoded) ? $decoded : [];
     }
+
+    public static function findPlan(string $planId): ?array
+    {
+        foreach (self::plans() as $plan) {
+            if (is_array($plan) && ($plan['id'] ?? null) === $planId) {
+                return $plan;
+            }
+        }
+
+        return null;
+    }
 }
