@@ -15,6 +15,14 @@ final class ChannelRouterClient
         'PT', 'RO', 'SK', 'SI', 'ES', 'SE',
     ];
 
+    public static function supportedEuCountries(): array
+    {
+        $countries = self::EU_COUNTRIES;
+        $countries[] = 'PL';
+        sort($countries, SORT_STRING);
+        return $countries;
+    }
+
     public static function sign(string $ts, string $raw, string $secret): string
     {
         return hash_hmac('sha256', $ts . '.' . $raw, $secret);

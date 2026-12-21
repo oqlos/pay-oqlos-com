@@ -201,6 +201,17 @@ try {
         );
     }
 
+    // 2a. supportedEuCountries(): sorted EU-27 ISO-2 codes
+    $euCountries = ChannelRouterClient::supportedEuCountries();
+    assertCh(count($euCountries) === 27, 'supportedEuCountries returns exactly 27 EU member states');
+    assertCh(
+        in_array('PL', $euCountries, true) && in_array('DE', $euCountries, true) && in_array('FR', $euCountries, true),
+        'supportedEuCountries includes PL, DE and FR'
+    );
+    $euSorted = $euCountries;
+    sort($euSorted, SORT_STRING);
+    assertCh($euCountries === $euSorted, 'supportedEuCountries returns sorted ISO-2 codes');
+
     // 2b. ChannelStore::listByCustomer: created_at DESC ordering + bounded LIMIT
     $listDbFile = $tmp . '/store-list.sqlite';
     $listStore = new ChannelStore($listDbFile);
