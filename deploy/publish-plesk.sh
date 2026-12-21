@@ -37,6 +37,12 @@ if [ -n "$RESOLVED_IP" ]; then
   CURL_RESOLVE=(--resolve "pay.oqlos.com:443:$RESOLVED_IP")
 fi
 curl -4 "${CURL_RESOLVE[@]}" -fsS "https://pay.oqlos.com/api.php?op=healthz" >/dev/null
+curl -4 "${CURL_RESOLVE[@]}" -fsS "https://pay.oqlos.com/api.php?op=openapi" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['openapi']=='3.1.0'; assert '/api.php?op=orders/export.csv' in d.get('paths',{}); print('pay.oqlos.com openapi:', d['openapi'])"
+UNAUTH_CSV="$(curl -4 "${CURL_RESOLVE[@]}" -s -o /dev/null -w '%{http_code}' "https://pay.oqlos.com/api.php?op=orders/export.csv")"
+if [ "$UNAUTH_CSV" != "401" ]; then
+  echo "Unexpected unauthenticated HTTP status for https://pay.oqlos.com/api.php?op=orders/export.csv: $UNAUTH_CSV (expected 401)" >&2
+  exit 1
+fi
 UNAUTH_CODE="$(curl -4 "${CURL_RESOLVE[@]}" -s -o /dev/null -w '%{http_code}' "https://pay.oqlos.com/")"
 if [ "$UNAUTH_CODE" != "401" ]; then
   echo "Unexpected unauthenticated HTTP status for https://pay.oqlos.com/: $UNAUTH_CODE (expected 401)" >&2

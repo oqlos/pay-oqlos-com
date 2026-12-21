@@ -147,6 +147,35 @@ SQL);
         ];
     }
 
+    public static function escapeCsvCell(string $value): string
+    {
+        if ($value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            $value = "'" . $value;
+        }
+        if (strpbrk($value, ",\"\r\n") !== false) {
+            return '"' . str_replace('"', '""', $value) . '"';
+        }
+        return $value;
+    }
+
+    public static function renderOrdersCsv(array $orders): string
+    {
+        $cols = [
+            'id', 'created_at', 'status', 'plan_id', 'plan_name', 'mode',
+            'billing_interval', 'currency', 'net_minor', 'vat_bps', 'vat_minor',
+            'gross_minor', 'buyer_country', 'buyer_vat_id', 'selected_provider', 'router_intent_id',
+        ];
+        $lines = [implode(',', $cols)];
+        foreach ($orders as $ord) {
+            $row = [];
+            foreach ($cols as $c) {
+                $row[] = self::escapeCsvCell((string)($ord[$c] ?? ''));
+            }
+            $lines[] = implode(',', $row);
+        }
+        return implode("\r\n", $lines) . "\r\n";
+    }
+
     public function listByCustomer(string $email): array
     {
         $stmt = $this->pdo->prepare('SELECT * FROM channel_orders WHERE lower(customer_email) = lower(:e) ORDER BY created_at DESC');

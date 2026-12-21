@@ -162,6 +162,18 @@ try {
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/receipt&id=ch_test_001", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=orders/receipt returns 401');
 
+            @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/export.csv", false, $ctx401);
+            assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=orders/export.csv returns 401');
+
+            $oaJson = json_decode((string)@file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=openapi"), true);
+            assertCh(
+                is_array($oaJson)
+                && ($oaJson['openapi'] ?? '') === '3.1.0'
+                && ($oaJson['x-channel-auth'] ?? '') === 'personauth-oidc-required'
+                && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt']),
+                'GET /api.php?op=openapi returns valid OpenAPI 3.1.0 schema'
+            );
+
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=auth/login", false, $ctx401);
             $loc = '';
             foreach ($http_response_header ?? [] as $hdr) {
@@ -221,7 +233,25 @@ try {
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'plans'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=plans returns 401 without loopback');
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'company/lookup', 'nip' => '5252344078'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=company/lookup returns 401 without loopback');
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'orders/receipt', 'id' => 'ch_test_001'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=orders/receipt returns 401 without loopback');
+        assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'orders/export.csv'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=orders/export.csv returns 401 without loopback');
+
+        $oaRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'openapi'], $cEnv, $sessDir);
+        $oaJson = json_decode($oaRes['body'], true);
+        assertCh(
+            $oaRes['status'] === 200
+            && is_array($oaJson)
+            && ($oaJson['openapi'] ?? '') === '3.1.0'
+            && ($oaJson['x-channel-auth'] ?? '') === 'personauth-oidc-required'
+            && isset($oaJson['paths']['/api.php?op=orders/export.csv'], $oaJson['paths']['/api.php?op=orders/receipt']),
+            'GET /api.php?op=openapi returns valid OpenAPI 3.1.0 schema without loopback'
+        );
     }
+
+    assertCh(ChannelStore::escapeCsvCell('=CMD') === "'=CMD", 'CSV formula = escaped');
+    assertCh(ChannelStore::escapeCsvCell('+1') === "'+1", 'CSV formula + escaped');
+    assertCh(ChannelStore::escapeCsvCell('-2') === "'-2", 'CSV formula - escaped');
+    assertCh(ChannelStore::escapeCsvCell('@foo') === "'@foo", 'CSV formula @ escaped');
+    assertCh(ChannelStore::escapeCsvCell('ACME, "Sp."') === '"ACME, ""Sp."""', 'CSV quotes/commas escaped');
 
     $unitStore = new ChannelStore($tmp . '/unit-receipt.sqlite');
     $createdRecOrder = $unitStore->createOrder(
@@ -248,6 +278,16 @@ try {
     );
     $foreignOwned = strtolower((string)$loadedRecOrder['customer_email']) === 'other@example.pl' || (string)$loadedRecOrder['customer_sub'] === 'pa_other';
     assertCh(!$foreignOwned, 'ownership isolation blocks foreign actor receipt access');
+
+    $recRowForCsv = $loadedRecOrder;
+    $recRowForCsv['plan_name'] = '=EVIL, Co.';
+    $csvLedger = ChannelStore::renderOrdersCsv([$recRowForCsv]);
+    assertCh(
+        str_starts_with($csvLedger, 'id,created_at,status,plan_id,plan_name,')
+        && str_contains($csvLedger, '"\'=EVIL, Co."')
+        && str_ends_with($csvLedger, "\r\n"),
+        'ChannelStore::renderOrdersCsv emits RFC-4180 CRLF CSV with neutralized formulas'
+    );
 
     $portalHtml = ChannelRenderer::renderPortal($loadedCfg, ['email' => 'customer@example.pl'], $plans, [], 'csrf_tok');
     assertCh(str_contains($portalHtml, 'id="intentNote"') && str_contains($portalHtml, 'URLSearchParams'), 'portal renders incoming intent handoff banner and plan selector');

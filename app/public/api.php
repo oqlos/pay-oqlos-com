@@ -41,6 +41,32 @@ try {
             'router_api_url' => $cfg['router_api_url'],
         ]);
     }
+    if ($op === 'openapi' && $method === 'GET') {
+        $sendJson(200, [
+            'openapi' => '3.1.0',
+            'info' => [
+                'title' => 'pay.oqlos.com Channel API',
+                'version' => '1.0.0',
+                'description' => 'Auth-gated B2B payment channel backed by api.prototypowanie.pl',
+            ],
+            'servers' => [
+                ['url' => 'https://' . (string)$cfg['domain']],
+            ],
+            'x-channel-auth' => 'personauth-oidc-required',
+            'paths' => [
+                '/api.php?op=healthz' => ['get' => ['summary' => 'Public channel health check']],
+                '/api.php?op=openapi' => ['get' => ['summary' => 'Public OpenAPI 3.1.0 discovery document']],
+                '/api.php?op=session' => ['get' => ['summary' => 'Inspect active PersonAuth session and CSRF token']],
+                '/api.php?op=plans' => ['get' => ['summary' => 'List authenticated checkout plans']],
+                '/api.php?op=company/lookup' => ['get' => ['summary' => 'Lookup company VAT/NIP via central router']],
+                '/api.php?op=route' => ['post' => ['summary' => 'Preview geo/provider routing decision']],
+                '/api.php?op=orders' => ['get' => ['summary' => 'List customer payment channel orders']],
+                '/api.php?op=orders/create' => ['post' => ['summary' => 'Create routed payment intent and channel order']],
+                '/api.php?op=orders/receipt' => ['get' => ['summary' => 'Fetch structured oqlos.pay-receipt/v1 JSON receipt']],
+                '/api.php?op=orders/export.csv' => ['get' => ['summary' => 'Export customer channel orders as RFC-4180 CSV']],
+            ],
+        ]);
+    }
     if ($op === 'auth/login' && $method === 'GET') {
         ChannelAuth::beginLogin(
             $cfg,
@@ -113,6 +139,13 @@ try {
             $sendJson(404, ['ok' => false, 'error' => 'Nie znaleziono zamówienia kanału.']);
         }
         $sendJson(200, ['ok' => true, 'receipt' => ChannelStore::buildReceipt($ord, $cfg)]);
+    }
+    if ($op === 'orders/export.csv' && $method === 'GET') {
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="pay-oqlos-orders.csv"');
+        header('X-Content-Type-Options: nosniff');
+        echo ChannelStore::renderOrdersCsv($store->listByCustomer((string)$actor['email']));
+        exit;
     }
     if ($op === 'orders/create' && $method === 'POST') {
         ChannelAuth::requireCsrf();
