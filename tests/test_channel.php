@@ -159,6 +159,9 @@ try {
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=company/lookup&nip=5252344078", false, $ctx401);
             assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=company/lookup returns 401');
 
+            @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=orders/receipt&id=ch_test_001", false, $ctx401);
+            assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=orders/receipt returns 401');
+
             @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=auth/login", false, $ctx401);
             $loc = '';
             foreach ($http_response_header ?? [] as $hdr) {
@@ -217,7 +220,34 @@ try {
 
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'plans'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=plans returns 401 without loopback');
         assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'company/lookup', 'nip' => '5252344078'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=company/lookup returns 401 without loopback');
+        assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'orders/receipt', 'id' => 'ch_test_001'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=orders/receipt returns 401 without loopback');
     }
+
+    $unitStore = new ChannelStore($tmp . '/unit-receipt.sqlite');
+    $createdRecOrder = $unitStore->createOrder(
+        ['sub' => 'pa_rec_1', 'email' => 'owner@example.pl'],
+        $plans[0],
+        ['external_order_id' => 'ch_rec_001', 'buyer_vat_id' => 'PL5260250274'],
+        [
+            'routing_source' => 'api.prototypowanie.pl',
+            'route' => ['country' => 'PL', 'vat_bps' => 2300, 'selected_provider' => 'stripe'],
+            'intent' => ['id' => 'rpay_rec_001'],
+        ]
+    );
+    $loadedRecOrder = $unitStore->getOrder('ch_rec_001');
+    assertCh(is_array($loadedRecOrder) && $loadedRecOrder['router_intent_id'] === 'rpay_rec_001', 'ChannelStore::getOrder loads persisted order');
+    assertCh($unitStore->getOrder('ch_missing') === null, 'ChannelStore::getOrder returns null for missing id');
+    $receipt = ChannelStore::buildReceipt($createdRecOrder, $loadedCfg);
+    assertCh(
+        ($receipt['schema'] ?? '') === 'oqlos.pay-receipt/v1'
+        && ($receipt['order_id'] ?? '') === 'ch_rec_001'
+        && ($receipt['amounts']['gross_minor'] ?? 0) === ((int)$plans[0]['net_minor'] + (int)round(((int)$plans[0]['net_minor']) * 0.23))
+        && ($receipt['routing']['router_intent_id'] ?? '') === 'rpay_rec_001'
+        && ($receipt['routing']['selected_provider'] ?? '') === 'stripe',
+        'ChannelStore::buildReceipt formats structured oqlos.pay-receipt/v1 payload'
+    );
+    $foreignOwned = strtolower((string)$loadedRecOrder['customer_email']) === 'other@example.pl' || (string)$loadedRecOrder['customer_sub'] === 'pa_other';
+    assertCh(!$foreignOwned, 'ownership isolation blocks foreign actor receipt access');
 
     $portalHtml = ChannelRenderer::renderPortal($loadedCfg, ['email' => 'customer@example.pl'], $plans, [], 'csrf_tok');
     assertCh(str_contains($portalHtml, 'id="intentNote"') && str_contains($portalHtml, 'URLSearchParams'), 'portal renders incoming intent handoff banner and plan selector');

@@ -99,6 +99,21 @@ try {
     if ($op === 'orders' && $method === 'GET') {
         $sendJson(200, ['ok' => true, 'items' => $store->listByCustomer((string)$actor['email'])]);
     }
+    if ($op === 'orders/receipt' && $method === 'GET') {
+        $id = trim((string)($_GET['id'] ?? ''));
+        if ($id === '') {
+            $sendJson(422, ['ok' => false, 'error' => 'Wymagany parametr id zamówienia.']);
+        }
+        $ord = $store->getOrder($id);
+        $owned = is_array($ord) && (
+            strtolower((string)($ord['customer_email'] ?? '')) === strtolower((string)$actor['email'])
+            || (string)($ord['customer_sub'] ?? '') === (string)($actor['sub'] ?? '')
+        );
+        if (!$owned) {
+            $sendJson(404, ['ok' => false, 'error' => 'Nie znaleziono zamówienia kanału.']);
+        }
+        $sendJson(200, ['ok' => true, 'receipt' => ChannelStore::buildReceipt($ord, $cfg)]);
+    }
     if ($op === 'orders/create' && $method === 'POST') {
         ChannelAuth::requireCsrf();
         $raw = (string)file_get_contents('php://input', false, null, 0, 32768);

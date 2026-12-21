@@ -100,6 +100,53 @@ SQL);
         return $q->fetch() ?: throw new RuntimeException('Błąd zapisu zamówienia kanału.', 500);
     }
 
+    public function getOrder(string $id): ?array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM channel_orders WHERE id = :id LIMIT 1');
+        $stmt->execute([':id' => $id]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    public static function buildReceipt(array $order, array $cfg): array
+    {
+        $geo = json_decode((string)($order['geo_route_json'] ?? '{}'), true);
+        return [
+            'schema' => 'oqlos.pay-receipt/v1',
+            'channel' => [
+                'id' => (string)($cfg['channel_id'] ?? ChannelConfig::CHANNEL_ID),
+                'domain' => (string)($cfg['domain'] ?? ChannelConfig::DOMAIN),
+            ],
+            'order_id' => (string)($order['id'] ?? ''),
+            'status' => (string)($order['status'] ?? ''),
+            'created_at' => (string)($order['created_at'] ?? ''),
+            'plan' => [
+                'id' => (string)($order['plan_id'] ?? ''),
+                'name' => (string)($order['plan_name'] ?? ''),
+                'mode' => (string)($order['mode'] ?? ''),
+                'billing_interval' => (string)($order['billing_interval'] ?? ''),
+            ],
+            'amounts' => [
+                'currency' => (string)($order['currency'] ?? 'PLN'),
+                'net_minor' => (int)($order['net_minor'] ?? 0),
+                'vat_bps' => (int)($order['vat_bps'] ?? 0),
+                'vat_minor' => (int)($order['vat_minor'] ?? 0),
+                'gross_minor' => (int)($order['gross_minor'] ?? 0),
+            ],
+            'buyer' => [
+                'email' => (string)($order['customer_email'] ?? ''),
+                'country' => (string)($order['buyer_country'] ?? 'PL'),
+                'vat_id' => (string)($order['buyer_vat_id'] ?? ''),
+            ],
+            'routing' => [
+                'source' => (string)($order['routing_source'] ?? ''),
+                'selected_provider' => (string)($order['selected_provider'] ?? ''),
+                'router_intent_id' => (string)($order['router_intent_id'] ?? ''),
+                'geo_route' => is_array($geo) ? $geo : [],
+            ],
+        ];
+    }
+
     public function listByCustomer(string $email): array
     {
         $stmt = $this->pdo->prepare('SELECT * FROM channel_orders WHERE lower(customer_email) = lower(:e) ORDER BY created_at DESC');
