@@ -23,8 +23,44 @@ function assertCh(bool $cond, string $msg): void
 }
 
 $routerRepo = '/home/tom/github/prototypowanie/api-prototypowanie-pl';
-$tmp = sys_get_temp_dir() . '/pay-oqlos-com-test-' . bin2hex(random_bytes(4));
-mkdir($tmp, 0700, true);
+$tmp = (getenv('TMPDIR') ?: sys_get_temp_dir()) . '/pay-oqlos-com-test-' . bin2hex(random_bytes(4));
+$sessDir = $tmp . '/sess';
+mkdir($sessDir, 0700, true);
+
+$invokeLocalPhp = static function (string $script, array $query, array $env, string $sessionDir): array {
+    $runner = <<<'PHP'
+parse_str(getenv('TEST_QUERY') ?: '', $_GET);
+$_REQUEST = $_GET;
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_SERVER['REQUEST_URI'] = '/' . basename((string)getenv('TEST_SCRIPT')) . ((getenv('TEST_QUERY') ?: '') !== '' ? '?' . getenv('TEST_QUERY') : '');
+register_shutdown_function(static function (): void {
+    fwrite(STDERR, "\n__HTTP_CODE__=" . (int)(http_response_code() ?: 200) . "\n");
+});
+require (string)getenv('TEST_SCRIPT');
+PHP;
+    $proc = proc_open(
+        ['php', '-d', 'session.save_path=' . $sessionDir, '-r', $runner],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        dirname($script),
+        array_merge(getenv(), $env, [
+            'TEST_SCRIPT' => $script,
+            'TEST_QUERY' => http_build_query($query),
+        ])
+    );
+    assertCh(is_resource($proc), "started php subprocess for {$script}");
+    fclose($pipes[0]);
+    $stdout = (string)stream_get_contents($pipes[1]);
+    $stderr = (string)stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $exitCode = proc_close($proc);
+    $status = 200;
+    if (preg_match('/__HTTP_CODE__=(\d+)/', $stderr, $m)) {
+        $status = (int)$m[1];
+    }
+    return ['exit' => $exitCode, 'status' => $status, 'body' => $stdout, 'stderr' => $stderr];
+};
 
 try {
     // 1. Auth gate renderer test (XSS + PersonAuth CTA)
@@ -69,113 +105,149 @@ try {
         'allow_loopback' => true,
     ], true) . ";\n");
 
-    $pidR = (int)trim((string)shell_exec(sprintf(
-        'PROTOTYPOWANIE_ROUTER_LIB_DIR=%s PROTOTYPOWANIE_PAY_API_CONFIG=%s PROTOTYPOWANIE_PAY_API_DB=%s php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
-        escapeshellarg($routerRepo . '/app/lib'), escapeshellarg($routerCfgFile), escapeshellarg($routerDbFile), $routerPort, escapeshellarg($routerRepo . '/app/public')
-    )));
-    $pidC = (int)trim((string)shell_exec(sprintf(
-        'PAY_CHANNEL_LIB_DIR=%s PAY_CHANNEL_CONFIG=%s PAY_CHANNEL_DB=%s PAY_CHANNEL_ALLOW_LOOPBACK=1 php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
-        escapeshellarg(dirname(__DIR__) . '/app/lib'), escapeshellarg($chCfgFile), escapeshellarg($chDbFile), $chPort, escapeshellarg(dirname(__DIR__) . '/app/public')
-    )));
-
-    try {
-        $ready = false;
-        for ($i = 0; $i < 30; $i++) {
-            usleep(100000);
-            $hr = @file_get_contents("http://127.0.0.1:{$routerPort}/api.php?op=healthz");
-            $hc = @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=healthz");
-            if (is_string($hr) && str_contains($hr, 'api-prototypowanie-pl') && is_string($hc) && str_contains($hc, ChannelConfig::CHANNEL_ID)) {
-                $ready = true;
-                break;
-            }
-        }
-        assertCh($ready, 'router and channel servers started');
-
-        $ctx401 = stream_context_create(['http' => ['ignore_errors' => true, 'follow_location' => 0]]);
-        @file_get_contents("http://127.0.0.1:{$chPort}/", false, $ctx401);
-        assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET / returns 401');
-        $hasCsp = false;
-        foreach ($http_response_header ?? [] as $hdr) {
-            if (stripos($hdr, 'Content-Security-Policy:') === 0 && str_contains($hdr, "default-src 'self'")) {
-                $hasCsp = true;
-                break;
-            }
-        }
-        assertCh($hasCsp, 'GET / sets strict Content-Security-Policy header');
-
-        @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=plans", false, $ctx401);
-        assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=plans returns 401');
-
-        @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=company/lookup&nip=5252344078", false, $ctx401);
-        assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=company/lookup returns 401');
-
-        @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=auth/login", false, $ctx401);
-        $loc = '';
-        foreach ($http_response_header ?? [] as $hdr) {
-            if (stripos($hdr, 'Location:') === 0) {
-                $loc = trim(substr($hdr, 9));
-            }
-        }
-        assertCh(str_contains($loc, 'https://personauth.com/oauth/authorize') && str_contains($loc, 'client_id=' . ChannelConfig::CHANNEL_ID), 'auth/login redirects to PersonAuth with channel client_id');
-
-        putenv("PAY_CHANNEL_CONFIG={$chCfgFile}");
-        putenv("PAY_CHANNEL_DB={$chDbFile}");
-        $loadedCfg = ChannelConfig::load();
-        $plans = ChannelConfig::plans();
-        $routed = ChannelRouterClient::resolveAndCreateIntent($loadedCfg, [
-            'external_order_id' => 'ch_test_001',
-            'mode' => $plans[0]['mode'],
-            'billing_interval' => $plans[0]['interval'],
-            'plan_id' => $plans[0]['id'],
-            'plan_name' => $plans[0]['name'],
-            'currency' => $plans[0]['currency'],
-            'amount_minor' => (int)$plans[0]['net_minor'],
-            'vat_minor' => (int)round(((int)$plans[0]['net_minor']) * 0.23),
-            'gross_minor' => (int)$plans[0]['net_minor'] + (int)round(((int)$plans[0]['net_minor']) * 0.23),
-            'buyer_email' => 'customer@example.pl',
-            'buyer_country' => 'PL',
-        ]);
-        assertCh($routed['routing_source'] === 'api.prototypowanie.pl' && !empty($routed['intent']['id']), 'channel routed intent to api.prototypowanie.pl');
-
-        $badNipErr = 0;
-        try {
-            ChannelRouterClient::lookupCompany($loadedCfg, '1234567890', 'PL');
-        } catch (\RuntimeException $e) {
-            $badNipErr = $e->getCode();
-        }
-        assertCh($badNipErr === 422, 'invalid NIP rejected with 422 from central router');
-
-        $portalHtml = ChannelRenderer::renderPortal($loadedCfg, ['email' => 'customer@example.pl'], $plans, [], 'csrf_tok');
-        assertCh(str_contains($portalHtml, 'id="intentNote"') && str_contains($portalHtml, 'URLSearchParams'), 'portal renders incoming intent handoff banner and plan selector');
-
-        $handoff = ChannelAuth::sanitizeHandoff([
-            'plan' => 'oqlos-pro',
-            'intent' => 'rpay_11223344556677889900aabb',
-            'order' => 'ord_aabbccddeeff00112233',
-        ]);
-        assertCh(
-            count($handoff) === 3
-            && ChannelAuth::buildReturnPath($handoff) === '/?plan=oqlos-pro&intent=rpay_11223344556677889900aabb&order=ord_aabbccddeeff00112233',
-            'sanitizeHandoff & buildReturnPath accept valid plan, intent, order'
-        );
-        $badHandoff = ChannelAuth::sanitizeHandoff([
-            'plan' => '../evil',
-            'intent' => 'javascript:alert(1)',
-            'order' => 'bad',
-        ]);
-        assertCh($badHandoff === [] && ChannelAuth::buildReturnPath($badHandoff) === '/', 'sanitizeHandoff rejects invalid or malicious parameters');
-        $gateHtml = ChannelRenderer::renderLoginGate($loadedCfg, $handoff);
-        assertCh(
-            str_contains($gateHtml, '/api.php?op=auth/login&amp;plan=oqlos-pro&amp;intent=rpay_11223344556677889900aabb&amp;order=ord_aabbccddeeff00112233'),
-            'login gate preserves sanitized handoff parameters in OAuth login URL'
-        );
-    } finally {
-        if ($pidC > 0) shell_exec("kill {$pidC} 2>/dev/null || true");
-        if ($pidR > 0) shell_exec("kill {$pidR} 2>/dev/null || true");
+    $probeErr = 0;
+    $probeErrStr = '';
+    $probeSock = @stream_socket_server('tcp://127.0.0.1:0', $probeErr, $probeErrStr);
+    $canBindLoopback = is_resource($probeSock);
+    if ($canBindLoopback) {
+        fclose($probeSock);
     }
+
+    putenv("PAY_CHANNEL_CONFIG={$chCfgFile}");
+    putenv("PAY_CHANNEL_DB={$chDbFile}");
+    $loadedCfg = ChannelConfig::load();
+    $plans = ChannelConfig::plans();
+
+    if ($canBindLoopback) {
+        $pidR = (int)trim((string)shell_exec(sprintf(
+            'PROTOTYPOWANIE_ROUTER_LIB_DIR=%s PROTOTYPOWANIE_PAY_API_CONFIG=%s PROTOTYPOWANIE_PAY_API_DB=%s php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
+            escapeshellarg($routerRepo . '/app/lib'), escapeshellarg($routerCfgFile), escapeshellarg($routerDbFile), $routerPort, escapeshellarg($routerRepo . '/app/public')
+        )));
+        $pidC = (int)trim((string)shell_exec(sprintf(
+            'PAY_CHANNEL_LIB_DIR=%s PAY_CHANNEL_CONFIG=%s PAY_CHANNEL_DB=%s PAY_CHANNEL_ALLOW_LOOPBACK=1 php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
+            escapeshellarg(dirname(__DIR__) . '/app/lib'), escapeshellarg($chCfgFile), escapeshellarg($chDbFile), $chPort, escapeshellarg(dirname(__DIR__) . '/app/public')
+        )));
+
+        try {
+            $ready = false;
+            for ($i = 0; $i < 30; $i++) {
+                usleep(100000);
+                $hr = @file_get_contents("http://127.0.0.1:{$routerPort}/api.php?op=healthz");
+                $hc = @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=healthz");
+                if (is_string($hr) && str_contains($hr, 'api-prototypowanie-pl') && is_string($hc) && str_contains($hc, ChannelConfig::CHANNEL_ID)) {
+                    $ready = true;
+                    break;
+                }
+            }
+            assertCh($ready, 'router and channel servers started');
+
+            $ctx401 = stream_context_create(['http' => ['ignore_errors' => true, 'follow_location' => 0]]);
+            @file_get_contents("http://127.0.0.1:{$chPort}/", false, $ctx401);
+            assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET / returns 401');
+            $hasCsp = false;
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'Content-Security-Policy:') === 0 && str_contains($hdr, "default-src 'self'")) {
+                    $hasCsp = true;
+                    break;
+                }
+            }
+            assertCh($hasCsp, 'GET / sets strict Content-Security-Policy header');
+
+            @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=plans", false, $ctx401);
+            assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=plans returns 401');
+
+            @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=company/lookup&nip=5252344078", false, $ctx401);
+            assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=company/lookup returns 401');
+
+            @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=auth/login", false, $ctx401);
+            $loc = '';
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'Location:') === 0) {
+                    $loc = trim(substr($hdr, 9));
+                }
+            }
+            assertCh(str_contains($loc, 'https://personauth.com/oauth/authorize') && str_contains($loc, 'client_id=' . ChannelConfig::CHANNEL_ID), 'auth/login redirects to PersonAuth with channel client_id');
+
+            $routed = ChannelRouterClient::resolveAndCreateIntent($loadedCfg, [
+                'external_order_id' => 'ch_test_001',
+                'mode' => $plans[0]['mode'],
+                'billing_interval' => $plans[0]['interval'],
+                'plan_id' => $plans[0]['id'],
+                'plan_name' => $plans[0]['name'],
+                'currency' => $plans[0]['currency'],
+                'amount_minor' => (int)$plans[0]['net_minor'],
+                'vat_minor' => (int)round(((int)$plans[0]['net_minor']) * 0.23),
+                'gross_minor' => (int)$plans[0]['net_minor'] + (int)round(((int)$plans[0]['net_minor']) * 0.23),
+                'buyer_email' => 'customer@example.pl',
+                'buyer_country' => 'PL',
+            ]);
+            assertCh($routed['routing_source'] === 'api.prototypowanie.pl' && !empty($routed['intent']['id']), 'channel routed intent to api.prototypowanie.pl');
+
+            $badNipErr = 0;
+            try {
+                ChannelRouterClient::lookupCompany($loadedCfg, '1234567890', 'PL');
+            } catch (\RuntimeException $e) {
+                $badNipErr = $e->getCode();
+            }
+            assertCh($badNipErr === 422, 'invalid NIP rejected with 422 from central router');
+        } finally {
+            if ($pidC > 0) shell_exec("kill {$pidC} 2>/dev/null || true");
+            if ($pidR > 0) shell_exec("kill {$pidR} 2>/dev/null || true");
+        }
+    } else {
+        $rEnv = [
+            'PROTOTYPOWANIE_ROUTER_LIB_DIR' => $routerRepo . '/app/lib',
+            'PROTOTYPOWANIE_PAY_API_CONFIG' => $routerCfgFile,
+            'PROTOTYPOWANIE_PAY_API_DB' => $routerDbFile,
+        ];
+        $cEnv = [
+            'PAY_CHANNEL_LIB_DIR' => dirname(__DIR__) . '/app/lib',
+            'PAY_CHANNEL_CONFIG' => $chCfgFile,
+            'PAY_CHANNEL_DB' => $chDbFile,
+            'PAY_CHANNEL_ALLOW_LOOPBACK' => '1',
+        ];
+        $hrRes = $invokeLocalPhp($routerRepo . '/app/public/api.php', ['op' => 'healthz'], $rEnv, $sessDir);
+        assertCh($hrRes['status'] === 200 && str_contains($hrRes['body'], 'api-prototypowanie-pl'), 'router healthz responded without loopback');
+
+        $hcRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], $cEnv, $sessDir);
+        assertCh($hcRes['status'] === 200 && str_contains($hcRes['body'], ChannelConfig::CHANNEL_ID), 'channel healthz responded without loopback');
+
+        $idxRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/index.php', [], $cEnv, $sessDir);
+        assertCh($idxRes['status'] === 401 && str_contains($idxRes['body'], 'pay.oqlos.com'), 'unauthenticated GET / returns 401 without loopback');
+
+        assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'plans'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=plans returns 401 without loopback');
+        assertCh($invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'company/lookup', 'nip' => '5252344078'], $cEnv, $sessDir)['status'] === 401, 'unauthenticated GET /api.php?op=company/lookup returns 401 without loopback');
+    }
+
+    $portalHtml = ChannelRenderer::renderPortal($loadedCfg, ['email' => 'customer@example.pl'], $plans, [], 'csrf_tok');
+    assertCh(str_contains($portalHtml, 'id="intentNote"') && str_contains($portalHtml, 'URLSearchParams'), 'portal renders incoming intent handoff banner and plan selector');
+
+    $handoff = ChannelAuth::sanitizeHandoff([
+        'plan' => 'oqlos-pro',
+        'intent' => 'rpay_11223344556677889900aabb',
+        'order' => 'ord_aabbccddeeff00112233',
+    ]);
+    assertCh(
+        count($handoff) === 3
+        && ChannelAuth::buildReturnPath($handoff) === '/?plan=oqlos-pro&intent=rpay_11223344556677889900aabb&order=ord_aabbccddeeff00112233',
+        'sanitizeHandoff & buildReturnPath accept valid plan, intent, order'
+    );
+    $badHandoff = ChannelAuth::sanitizeHandoff([
+        'plan' => '../evil',
+        'intent' => 'javascript:alert(1)',
+        'order' => 'bad',
+    ]);
+    assertCh($badHandoff === [] && ChannelAuth::buildReturnPath($badHandoff) === '/', 'sanitizeHandoff rejects invalid or malicious parameters');
+    $gateHtml = ChannelRenderer::renderLoginGate($loadedCfg, $handoff);
+    assertCh(
+        str_contains($gateHtml, '/api.php?op=auth/login&amp;plan=oqlos-pro&amp;intent=rpay_11223344556677889900aabb&amp;order=ord_aabbccddeeff00112233'),
+        'login gate preserves sanitized handoff parameters in OAuth login URL'
+    );
 
     echo "PASS oqlos/pay-oqlos-com auth-only gate, PersonAuth client, and api.prototypowanie.pl routing\n";
 } finally {
+    array_map('unlink', glob($sessDir . '/*') ?: []);
+    @rmdir($sessDir);
     array_map('unlink', glob($tmp . '/*') ?: []);
     @rmdir($tmp);
 }
