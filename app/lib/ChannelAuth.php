@@ -154,6 +154,15 @@ final class ChannelAuth
         return $clean === [] ? '/' : '/?' . http_build_query($clean);
     }
 
+    /**
+     * Pure identifier gate for order/intent ids: alphanumerics, "_" and "-",
+     * length 4..64; rejects traversal, whitespace and control characters.
+     */
+    public static function isSafeOrderId(string $id): bool
+    {
+        return preg_match('/\A[A-Za-z0-9_-]{4,64}\z/', $id) === 1;
+    }
+
     public static function beginLogin(array $cfg, string $plan = '', string $intent = '', string $order = ''): never
     {
         self::startSession();

@@ -237,6 +237,9 @@ try {
             }
         }
         if ($selected === null) {
+            $selected = ChannelConfig::findPlan($planId);
+        }
+        if ($selected === null) {
             $sendJson(422, ['ok' => false, 'error' => 'Nieznany plan.']);
         }
         $extId = 'ch_' . bin2hex(random_bytes(10));

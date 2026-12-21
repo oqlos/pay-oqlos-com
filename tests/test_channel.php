@@ -163,6 +163,29 @@ try {
     assertCh(ChannelConfig::findPlan('dsllm-lab-x') === null, 'findPlan returns null for an unknown plan id');
     assertCh(ChannelConfig::findPlan('') === null, 'findPlan returns null for an empty plan id');
 
+    // 1b+1. orders/create resolves plans via a single ChannelConfig::findPlan call and keeps the identical 422 on unknown plans
+    $apiSource = (string)file_get_contents(dirname(__DIR__) . '/app/public/api.php');
+    assertCh(
+        str_contains($apiSource, '$selected = ChannelConfig::findPlan($planId);'),
+        'orders/create resolves the selected plan via a single ChannelConfig::findPlan($planId) call'
+    );
+    assertCh(
+        !str_contains($apiSource, 'foreach (ChannelConfig::plans() as $p)'),
+        'orders/create no longer hand-rolls plan lookup with a foreach over ChannelConfig::plans()'
+    );
+    assertCh(
+        str_contains($apiSource, "\$sendJson(422, ['ok' => false, 'error' => 'Nieznany plan.']);"),
+        'orders/create keeps the identical 422 Nieznany plan response for unknown plan ids'
+    );
+
+    // 1b+2. ChannelAuth::isSafeOrderId: pure identifier gate ([A-Za-z0-9_-], length 4..64)
+    foreach (['ord_0123456789abcdef', 'rpay_0123456789abcdef0123', 'ab_-', 'CH_list-0042', str_repeat('a', 64)] as $safeId) {
+        assertCh(ChannelAuth::isSafeOrderId($safeId) === true, 'isSafeOrderId accepts ' . json_encode($safeId));
+    }
+    foreach (['', 'abc', str_repeat('a', 65), '../etc/passwd', 'ord_123/../x', 'ord 1234', "ord_1234\n", "ord_1234\t", "ord_1234\0", 'ord/1234', 'ord\\1234'] as $badId) {
+        assertCh(ChannelAuth::isSafeOrderId($badId) === false, 'isSafeOrderId rejects ' . json_encode($badId));
+    }
+
     // 1c. healthz exposes plans_count and the oqlos.pay-channel/v1 schema id
     $healthzRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], [], $sessDir);
     $healthzJson = json_decode((string)$healthzRes['body'], true);
@@ -229,6 +252,24 @@ try {
     $euSorted = $euCountries;
     sort($euSorted, SORT_STRING);
     assertCh($euCountries === $euSorted, 'supportedEuCountries returns sorted ISO-2 codes');
+
+    // 2a+1. ChannelStore::countByStatus: status => int counts across channel_orders
+    $countDbFile = $tmp . '/store-count.sqlite';
+    $countStore = new ChannelStore($countDbFile);
+    assertCh($countStore->countByStatus() === [], 'countByStatus returns an empty array on an empty table');
+    $countPdo = new PDO('sqlite:' . $countDbFile, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $countActor = ['sub' => 'auth0|count-customer', 'email' => 'count@example.pl'];
+    $countPlan = ['id' => 'plan_count_test', 'name' => 'Count Test Plan', 'mode' => 'payment', 'interval' => 'one_time', 'currency' => 'PLN', 'net_minor' => 5000];
+    $countRoute = ['route' => ['country' => 'PL', 'vat_bps' => 2300, 'selected_provider' => 'przelewy24'], 'routing_source' => 'test'];
+    for ($i = 1; $i <= 6; $i++) {
+        $countStore->createOrder($countActor, $countPlan, ['external_order_id' => 'ch_count_' . $i], $countRoute);
+    }
+    $countPdo->exec("UPDATE channel_orders SET status = 'paid' WHERE id IN ('ch_count_4', 'ch_count_5')");
+    $countPdo->exec("UPDATE channel_orders SET status = 'failed' WHERE id = 'ch_count_6'");
+    assertCh(
+        $countStore->countByStatus() === ['failed' => 1, 'paid' => 2, 'routed' => 3],
+        'countByStatus aggregates status => int counts across the whole channel_orders table'
+    );
 
     // 2b. ChannelStore::listByCustomer: created_at DESC ordering + bounded LIMIT
     $listDbFile = $tmp . '/store-list.sqlite';

@@ -244,4 +244,20 @@ SQL);
         }
         return ['by_status' => $byStatus, 'totals' => $totals];
     }
+
+    /**
+     * Count orders per status across the whole channel_orders table (empty array when no rows).
+     *
+     * @return array<string, int>
+     */
+    public function countByStatus(): array
+    {
+        $stmt = $this->pdo->prepare('SELECT status, COUNT(*) AS order_count FROM channel_orders GROUP BY status ORDER BY status ASC');
+        $stmt->execute();
+        $counts = [];
+        foreach ($stmt->fetchAll() ?: [] as $row) {
+            $counts[(string)($row['status'] ?? '')] = (int)($row['order_count'] ?? 0);
+        }
+        return $counts;
+    }
 }
