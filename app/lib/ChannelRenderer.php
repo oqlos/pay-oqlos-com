@@ -14,6 +14,96 @@ final class ChannelRenderer
         return htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    /**
+     * Render an oqlos.pay-receipt/v1 document as standalone HTML.
+     *
+     * All dynamic values pass through self::h(); the document contains no
+     * scripts or external assets and is marked noindex,nofollow so receipt
+     * pages never enter search indexes.
+     *
+     * @throws \InvalidArgumentException when an explicit foreign schema is passed
+     */
+    public static function renderReceiptHtml(array $receipt): string
+    {
+        $schema = (string)($receipt['schema'] ?? 'oqlos.pay-receipt/v1');
+        if ($schema !== 'oqlos.pay-receipt/v1') {
+            throw new \InvalidArgumentException('Unsupported receipt schema: ' . $schema);
+        }
+        $entity = is_array($receipt['billing_entity'] ?? null) ? $receipt['billing_entity'] : [];
+        $money = static function (int $minor, string $currency): string {
+            return number_format($minor / 100, 2, '.', '') . ' ' . self::h(strtoupper($currency));
+        };
+        $receiptId = self::h((string)($receipt['receipt_id'] ?? ($receipt['id'] ?? '')));
+        $orderId = self::h((string)($receipt['order_id'] ?? ''));
+        $status = self::h(strtoupper((string)($receipt['status'] ?? '')));
+        $paidAt = self::h((string)($receipt['paid_at'] ?? ($receipt['created_at'] ?? '')));
+        $brand = self::h((string)($receipt['brand'] ?? 'OqlOS'));
+        $domain = self::h((string)($receipt['domain'] ?? ''));
+        $email = self::h((string)($receipt['customer_email'] ?? ''));
+        $planName = self::h((string)($receipt['plan_name'] ?? ''));
+        $interval = self::h((string)($receipt['interval'] ?? ''));
+        $provider = self::h((string)($receipt['provider'] ?? ($receipt['selected_provider'] ?? '')));
+        $currency = (string)($receipt['currency'] ?? 'PLN');
+        $netMinor = (int)($receipt['net_minor'] ?? 0);
+        $vatBps = (int)($receipt['vat_bps'] ?? 0);
+        $grossMinor = (int)($receipt['gross_minor'] ?? 0);
+        $vatPct = self::h(number_format($vatBps / 100, 2, '.', ''));
+        $net = $money($netMinor, $currency);
+        $vatAmount = $money(max(0, $grossMinor - $netMinor), $currency);
+        $gross = $money($grossMinor, $currency);
+        $entityId = self::h((string)($entity['id'] ?? ''));
+        $entityName = self::h((string)($entity['name'] ?? ''));
+        $entityVat = self::h((string)($entity['vat_id'] ?? ''));
+        $entityAddr = self::h((string)($entity['address'] ?? ''));
+        return <<<HTML
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{$brand} Pay — Potwierdzenie {$receiptId}</title>
+  <style>
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#0B1020; color:#E2E8F0; display:grid; place-items:center; min-height:100vh; padding:20px; }
+    .box { max-width:560px; width:100%; background:#121932; border:1px solid #25335c; border-radius:16px; padding:28px; }
+    .pill { display:inline-block; padding:4px 10px; border-radius:999px; border:1px solid #25335c; color:#FBBF24; font-size:0.78rem; font-weight:700; margin-bottom:12px; }
+    h1 { font-size:1.35rem; margin:0 0 14px; }
+    h2 { font-size:1rem; margin:18px 0 6px; }
+    table { width:100%; border-collapse:collapse; }
+    th { text-align:left; color:#94A3B8; font-size:0.84rem; font-weight:600; padding:6px 10px 6px 0; white-space:nowrap; vertical-align:top; }
+    td { padding:6px 0; font-size:0.92rem; }
+    .mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:0.82rem; }
+    p { color:#94A3B8; font-size:0.9rem; line-height:1.55; margin:0; }
+    .foot { margin-top:16px; font-size:0.82rem; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="pill">Potwierdzenie &bull; oqlos.pay-receipt/v1</div>
+    <h1>Potwierdzenie płatności &mdash; {$brand}</h1>
+    <table>
+      <tr><th>Numer potwierdzenia</th><td class="mono">{$receiptId}</td></tr>
+      <tr><th>Zamówienie</th><td class="mono">{$orderId}</td></tr>
+      <tr><th>Status</th><td class="mono">{$status}</td></tr>
+      <tr><th>Data płatności</th><td class="mono">{$paidAt}</td></tr>
+      <tr><th>Nabywca</th><td class="mono">{$email}</td></tr>
+      <tr><th>Plan / produkt</th><td>{$planName} <span class="mono">({$interval})</span></td></tr>
+      <tr><th>Wartość netto</th><td class="mono">{$net}</td></tr>
+      <tr><th>VAT</th><td class="mono">{$vatPct}% &middot; {$vatAmount}</td></tr>
+      <tr><th>Wartość brutto</th><td class="mono"><strong>{$gross}</strong></td></tr>
+      <tr><th>Provider</th><td class="mono">{$provider}</td></tr>
+      <tr><th>Kanał</th><td class="mono">{$domain}</td></tr>
+    </table>
+    <h2>Sprzedawca</h2>
+    <p>{$entityName}<br><span class="mono">{$entityAddr}</span><br>VAT: <span class="mono">{$entityVat}</span> &middot; <span class="mono">{$entityId}</span></p>
+    <p class="foot">Dokument wygenerowany przez kanał płatności {$brand} ({$domain}); rozliczenie realizuje centralny router <strong>api.prototypowanie.pl</strong>.</p>
+  </div>
+</body>
+</html>
+HTML;
+    }
+
     public static function renderLoginGate(array $cfg, array $handoff = []): string
     {
         $brand = self::h((string)$cfg['brand']);

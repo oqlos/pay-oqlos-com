@@ -83,6 +83,46 @@ try {
     $portalHtml = ChannelRenderer::renderPortal($cfg, ['email' => 'buyer@example.pl'], ChannelConfig::plans(), [], 'csrf');
     assertCh(str_contains($portalHtml, 'id="lookupVatBtn"') && str_contains($portalHtml, 'id="vatStatus"') && str_contains($portalHtml, 'id="nameIn"') && str_contains($portalHtml, 'id="addrIn"') && str_contains($portalHtml, 'IE — Irlandia'), 'portal UI includes VAT autocomplete and full EU countries');
 
+    // 1a. Receipt renderer (oqlos.pay-receipt/v1): escaping + noindex meta
+    $receiptV1 = [
+        'schema' => 'oqlos.pay-receipt/v1',
+        'receipt_id' => 'rcp_0123456789abcdef0123',
+        'order_id' => 'ord_0123456789abcdef',
+        'status' => 'paid',
+        'paid_at' => '2024-06-01T12:00:00+00:00',
+        'brand' => 'OqlOS',
+        'domain' => 'pay.oqlos.com',
+        'customer_email' => 'buyer<svg onload=alert(1)>@example.pl',
+        'plan_name' => 'OqlOS / DSLLM Lab License',
+        'interval' => 'one_time',
+        'net_minor' => 290000,
+        'vat_bps' => 2300,
+        'gross_minor' => 356700,
+        'currency' => 'PLN',
+        'provider' => 'przelewy24',
+        'billing_entity' => [
+            'id' => 'prototypowanie-pl',
+            'name' => 'Prototypowanie Sp. z o.o.',
+            'vat_id' => 'PL5252344078',
+            'address' => 'ul. Przykładowa 1, 00-001 Warszawa',
+        ],
+    ];
+    $receiptHtml = ChannelRenderer::renderReceiptHtml($receiptV1);
+    assertCh(str_contains($receiptHtml, '<meta name="robots" content="noindex, nofollow">'), 'receipt HTML carries the noindex meta tag');
+    assertCh(str_contains($receiptHtml, 'oqlos.pay-receipt/v1'), 'receipt HTML exposes the schema id');
+    assertCh(str_contains($receiptHtml, '3567.00 PLN') && str_contains($receiptHtml, '2900.00 PLN') && str_contains($receiptHtml, '23.00%') && str_contains($receiptHtml, '667.00 PLN'), 'receipt HTML formats net/VAT/gross amounts');
+    assertCh(str_contains($receiptHtml, 'buyer&lt;svg onload=alert(1)&gt;@example.pl'), 'receipt HTML escapes untrusted values via htmlspecialchars');
+    assertCh(!str_contains($receiptHtml, '<svg') && !str_contains($receiptHtml, '<script'), 'receipt HTML keeps no raw tags from receipt data and ships without scripts');
+    $receiptRejected = false;
+    try {
+        ChannelRenderer::renderReceiptHtml(['schema' => 'oqlos.pay-receipt/v2'] + $receiptV1);
+    } catch (InvalidArgumentException $e) {
+        $receiptRejected = true;
+    }
+    assertCh($receiptRejected, 'receipt renderer rejects a non-v1 schema');
+    $receiptMinimalHtml = ChannelRenderer::renderReceiptHtml(['receipt_id' => 'rcp_min']);
+    assertCh(str_contains($receiptMinimalHtml, 'rcp_min') && str_contains($receiptMinimalHtml, '0.00 PLN'), 'receipt renderer tolerates missing optional fields');
+
     // 1b. ChannelConfig::findPlan exact match + unknown plan returns null
     $expectedLabPlan = [
         'id' => 'dsllm-lab',
