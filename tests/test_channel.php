@@ -92,6 +92,14 @@ try {
         $ctx401 = stream_context_create(['http' => ['ignore_errors' => true, 'follow_location' => 0]]);
         @file_get_contents("http://127.0.0.1:{$chPort}/", false, $ctx401);
         assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET / returns 401');
+        $hasCsp = false;
+        foreach ($http_response_header ?? [] as $hdr) {
+            if (stripos($hdr, 'Content-Security-Policy:') === 0 && str_contains($hdr, "default-src 'self'")) {
+                $hasCsp = true;
+                break;
+            }
+        }
+        assertCh($hasCsp, 'GET / sets strict Content-Security-Policy header');
 
         @file_get_contents("http://127.0.0.1:{$chPort}/api.php?op=plans", false, $ctx401);
         assertCh(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated GET /api.php?op=plans returns 401');
