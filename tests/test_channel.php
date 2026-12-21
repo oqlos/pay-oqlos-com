@@ -242,6 +242,28 @@ try {
         'hasOrder stays read-only and leaves the stored row and status counts unchanged'
     );
 
+    // 1b+4+1. ChannelStore::countCustomerOrders read-only case-insensitive customer order count
+    $countStore = new ChannelStore($tmp . '/count-orders.sqlite');
+    assertCh($countStore->countCustomerOrders('counter@example.pl') === 0, 'countCustomerOrders returns 0 on a store without orders');
+    $countStore->createOrder(
+        ['sub' => 'auth0|count-order-test', 'email' => 'counter@example.pl'],
+        ChannelConfig::findPlan('dsllm-lab'),
+        ['external_order_id' => 'ord_count_order_0001'],
+        ['route' => ['vat_bps' => 2300, 'country' => 'PL', 'selected_provider' => 'przelewy24']]
+    );
+    $countStore->createOrder(
+        ['sub' => 'auth0|count-order-test', 'email' => 'Counter@Example.PL'],
+        ChannelConfig::findPlan('dsllm-sub'),
+        ['external_order_id' => 'ord_count_order_0002'],
+        ['route' => ['vat_bps' => 2300, 'country' => 'PL', 'selected_provider' => 'przelewy24']]
+    );
+    assertCh($countStore->countCustomerOrders('counter@example.pl') === 2, 'countCustomerOrders counts persisted rows across mixed-case customer_email values');
+    assertCh($countStore->countCustomerOrders('COUNTER@EXAMPLE.PL') === 2, 'countCustomerOrders matches the email query case-insensitively');
+    assertCh($countStore->countCustomerOrders('nobody@example.pl') === 0 && $countStore->countCustomerOrders('') === 0, 'countCustomerOrders returns 0 for unknown or empty emails');
+    assertCh(
+        $countStore->getOrder('ord_count_order_0001') !== null && $countStore->countByStatus() === ['routed' => 2],
+        'countCustomerOrders stays read-only and leaves persisted rows and status counts unchanged'
+    );
     // 1c. healthz exposes plans_count and the oqlos.pay-channel/v1 schema id
     $healthzRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], [], $sessDir);
     $healthzJson = json_decode((string)$healthzRes['body'], true);

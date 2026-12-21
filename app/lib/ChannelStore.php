@@ -122,6 +122,18 @@ SQL);
         return $this->getOrder($orderId) !== null;
     }
 
+    /**
+     * Read-only count of persisted channel_orders rows matched case-insensitively
+     * on customer_email (0 when the customer has no orders).
+     */
+    public function countCustomerOrders(string $email): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) AS order_count FROM channel_orders WHERE lower(customer_email) = lower(:e)');
+        $stmt->execute([':e' => $email]);
+        $row = $stmt->fetch();
+        return (int)($row['order_count'] ?? 0);
+    }
+
     public static function buildReceipt(array $order, array $cfg): array
     {
         $geo = json_decode((string)($order['geo_route_json'] ?? '{}'), true);
