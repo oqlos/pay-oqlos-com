@@ -343,8 +343,38 @@ try {
     $routerDbFile = $tmp . '/router.sqlite';
     $chCfgFile = $tmp . '/channel.config.php';
     $chDbFile = $tmp . '/channel.sqlite';
-    $routerPort = 18981;
-    $chPort = 18982;
+
+    $probeErr = 0;
+    $probeErrStr = '';
+    $probeSock = @stream_socket_server('tcp://127.0.0.1:0', $probeErr, $probeErrStr);
+    $canBindLoopback = is_resource($probeSock);
+    if ($canBindLoopback) {
+        fclose($probeSock);
+    }
+
+    $reserveFreePort = static function (): int {
+        $errNo = 0;
+        $errStr = '';
+        $sock = @stream_socket_server('tcp://127.0.0.1:0', $errNo, $errStr);
+        assertCh(is_resource($sock), "allocated ephemeral loopback port ({$errStr})");
+        $name = @stream_socket_get_name($sock, false);
+        fclose($sock);
+        $colon = is_string($name) ? strrpos($name, ':') : false;
+        $allocated = $colon !== false ? (int)substr($name, $colon + 1) : 0;
+        assertCh($allocated > 0, 'parsed allocated ephemeral loopback port');
+        return $allocated;
+    };
+
+    if ($canBindLoopback) {
+        $routerPort = $reserveFreePort();
+        $chPort = $reserveFreePort();
+        while ($chPort === $routerPort) {
+            $chPort = $reserveFreePort();
+        }
+    } else {
+        $routerPort = 18981;
+        $chPort = 18982;
+    }
 
     file_put_contents($routerCfgFile, "<?php\nreturn " . var_export([
         'base_url' => "http://127.0.0.1:{$routerPort}",
@@ -364,28 +394,34 @@ try {
         'allow_loopback' => true,
     ], true) . ";\n");
 
-    $probeErr = 0;
-    $probeErrStr = '';
-    $probeSock = @stream_socket_server('tcp://127.0.0.1:0', $probeErr, $probeErrStr);
-    $canBindLoopback = is_resource($probeSock);
-    if ($canBindLoopback) {
-        fclose($probeSock);
-    }
-
     putenv("PAY_CHANNEL_CONFIG={$chCfgFile}");
     putenv("PAY_CHANNEL_DB={$chDbFile}");
     $loadedCfg = ChannelConfig::load();
     $plans = ChannelConfig::plans();
 
     if ($canBindLoopback) {
+        $spawnedPids = [];
+        register_shutdown_function(static function () use (&$spawnedPids): void {
+            foreach ($spawnedPids as $spid) {
+                if ($spid > 0) {
+                    @shell_exec("kill {$spid} 2>/dev/null || true");
+                }
+            }
+        });
         $pidR = (int)trim((string)shell_exec(sprintf(
             'PROTOTYPOWANIE_ROUTER_LIB_DIR=%s PROTOTYPOWANIE_PAY_API_CONFIG=%s PROTOTYPOWANIE_PAY_API_DB=%s php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
             escapeshellarg($routerRepo . '/app/lib'), escapeshellarg($routerCfgFile), escapeshellarg($routerDbFile), $routerPort, escapeshellarg($routerRepo . '/app/public')
         )));
+        if ($pidR > 0) {
+            $spawnedPids[] = $pidR;
+        }
         $pidC = (int)trim((string)shell_exec(sprintf(
             'PAY_CHANNEL_LIB_DIR=%s PAY_CHANNEL_CONFIG=%s PAY_CHANNEL_DB=%s PAY_CHANNEL_ALLOW_LOOPBACK=1 php -d session.save_path=%s -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
             escapeshellarg(dirname(__DIR__) . '/app/lib'), escapeshellarg($chCfgFile), escapeshellarg($chDbFile), escapeshellarg($sessDir), $chPort, escapeshellarg(dirname(__DIR__) . '/app/public')
         )));
+        if ($pidC > 0) {
+            $spawnedPids[] = $pidC;
+        }
 
         try {
             $ready = false;
