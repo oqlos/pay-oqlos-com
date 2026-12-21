@@ -243,6 +243,30 @@ try {
     $listOther = $listStore->listByCustomer('other@example.pl');
     assertCh(count($listOther) === 1 && ($listOther[0]['id'] ?? '') === 'ch_list_other', 'listByCustomer filters strictly by customer email');
 
+    // 2c. ChannelStore::listRecentOrders: global created_at DESC ordering + bounded LIMIT
+    $recentDefault = $listStore->listRecentOrders();
+    assertCh(count($recentDefault) === 50, 'listRecentOrders defaults to a 50-row bound');
+    $recentTs = array_column($recentDefault, 'created_at');
+    $recentTsSorted = $recentTs;
+    rsort($recentTsSorted, SORT_STRING);
+    assertCh($recentTs === $recentTsSorted && count(array_unique($recentTs)) === 50, 'listRecentOrders returns strictly newest-first created_at DESC ordering');
+    assertCh(
+        ($recentDefault[0]['id'] ?? '') === 'ch_list_other' && ($recentDefault[1]['id'] ?? '') === 'ch_list_105' && ($recentDefault[49]['id'] ?? '') === 'ch_list_057',
+        'listRecentOrders spans all customers and keeps the newest 50 rows'
+    );
+
+    $recentTwo = $listStore->listRecentOrders(2);
+    assertCh(
+        count($recentTwo) === 2 && ($recentTwo[0]['id'] ?? '') === 'ch_list_other' && ($recentTwo[1]['id'] ?? '') === 'ch_list_105',
+        'listRecentOrders honors an explicit small LIMIT with newest-first ordering'
+    );
+    $recentClampedLow = $listStore->listRecentOrders(0);
+    assertCh(count($recentClampedLow) === 1 && ($recentClampedLow[0]['id'] ?? '') === 'ch_list_other', 'listRecentOrders clamps LIMIT 0 up to 1');
+    $recentClampedNeg = $listStore->listRecentOrders(-7);
+    assertCh(count($recentClampedNeg) === 1 && ($recentClampedNeg[0]['id'] ?? '') === 'ch_list_other', 'listRecentOrders clamps a negative LIMIT up to 1');
+    $recentClampedHigh = $listStore->listRecentOrders(PHP_INT_MAX);
+    assertCh(count($recentClampedHigh) === 100, 'listRecentOrders clamps an oversized LIMIT down to 100');
+
     // 3. Spin up local api.prototypowanie.pl + this channel server and verify 401 gate + live routing
     $secret = 'ch_secret_' . bin2hex(random_bytes(6));
     $routerCfgFile = $tmp . '/router.config.php';

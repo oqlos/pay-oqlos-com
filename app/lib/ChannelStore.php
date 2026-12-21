@@ -194,6 +194,20 @@ SQL);
     }
 
     /**
+     * List the most recent orders across all customers newest-first with a bounded LIMIT (1..self::MAX_LIST_LIMIT).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listRecentOrders(int $limit = 50): array
+    {
+        $limit = max(1, min(self::MAX_LIST_LIMIT, $limit));
+        $stmt = $this->pdo->prepare('SELECT * FROM channel_orders ORDER BY created_at DESC LIMIT :lim');
+        $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll() ?: [];
+    }
+
+    /**
      * Aggregate order counts and net/vat/gross totals per status for one customer email.
      *
      * @return array<string, mixed>
