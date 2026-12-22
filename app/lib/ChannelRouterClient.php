@@ -24,6 +24,15 @@ final class ChannelRouterClient
     }
 
     /**
+     * Pure count of supported EU countries (EU-27 incl. PL): delegates to
+     * count(self::supportedEuCountries()) with zero side effects.
+     */
+    public static function countSupportedEuCountries(): int
+    {
+        return count(self::supportedEuCountries());
+    }
+
+    /**
      * Pure ISO-4217 currency code normalizer: trims and uppercases valid 3-letter ASCII
      * currency codes and falls back to 'PLN' on empty or malformed inputs.
      */

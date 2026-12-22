@@ -227,6 +227,31 @@ try {
     ChannelConfig::hasPlans();
     assertCh(ChannelConfig::planIds() === $hasPlansIdsBefore, 'hasPlans performs zero mutations: plan ids stay identical after the call');
 
+    // 1d. ChannelRouterClient::countSupportedEuCountries pure count delegating to supportedEuCountries() with zero side effects
+    $routerClientSource = (string)file_get_contents(dirname(__DIR__) . '/app/lib/ChannelRouterClient.php');
+    assertCh(
+        str_contains($routerClientSource, 'return count(self::supportedEuCountries());'),
+        'countSupportedEuCountries delegates its body to a single count(self::supportedEuCountries()) expression'
+    );
+    assertCh(
+        ChannelRouterClient::countSupportedEuCountries() === 27,
+        'countSupportedEuCountries returns 27 for the full EU-27 (26 listed members plus appended PL)'
+    );
+    assertCh(
+        ChannelRouterClient::countSupportedEuCountries() === count(ChannelRouterClient::supportedEuCountries()),
+        'countSupportedEuCountries mirrors count of supportedEuCountries()'
+    );
+    assertCh(
+        ChannelRouterClient::countSupportedEuCountries() === ChannelRouterClient::countSupportedEuCountries(),
+        'countSupportedEuCountries is pure and deterministic for identical calls'
+    );
+    $euCountriesBefore = ChannelRouterClient::supportedEuCountries();
+    ChannelRouterClient::countSupportedEuCountries();
+    assertCh(
+        ChannelRouterClient::supportedEuCountries() === $euCountriesBefore,
+        'countSupportedEuCountries performs zero mutations: supported EU country list stays identical after the call'
+    );
+
     // 1b+1. orders/create resolves plans via a single ChannelConfig::findPlan call and keeps the identical 422 on unknown plans
     $apiSource = (string)file_get_contents(dirname(__DIR__) . '/app/public/api.php');
     assertCh(
