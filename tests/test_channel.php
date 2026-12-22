@@ -252,6 +252,30 @@ try {
         !str_contains($storeSource, "WHERE status = 'paid'"),
         'countPaidOrders no longer hand-rolls a raw paid-status SQL query'
     );
+    // 1b+1+1+1. ChannelStore::hasPaidOrders delegates to countPaidOrders() > 0 with identical returns and zero SQLite mutations
+    assertCh(
+        str_contains($storeSource, 'return $this->countPaidOrders() > 0;'),
+        'hasPaidOrders delegates its body to a single $this->countPaidOrders() > 0 expression'
+    );
+    $hasPaidDbPath = $tmp . '/has-paid-delegate.sqlite3';
+    $hasPaidStore = new ChannelStore($hasPaidDbPath);
+    $hasPaidPlan = ChannelConfig::findPlan('dsllm-lab');
+    $hasPaidActor = ['sub' => 'auth0|has-paid', 'email' => 'has-paid@example.pl'];
+    assertCh($hasPaidStore->hasPaidOrders() === false, 'hasPaidOrders returns false on an empty channel store');
+    $hasPaidStore->createOrder($hasPaidActor, $hasPaidPlan, ['external_order_id' => 'ch_has_paid_0'], ['route' => ['country' => 'PL']]);
+    assertCh($hasPaidStore->hasPaidOrders() === false, 'hasPaidOrders returns false while the only order is still routed, not paid');
+    $hasPaidPdo = new PDO('sqlite:' . $hasPaidDbPath);
+    $hasPaidPdo->exec("UPDATE channel_orders SET status = 'paid' WHERE id = 'ch_has_paid_0'");
+    assertCh($hasPaidStore->hasPaidOrders() === true, 'hasPaidOrders returns true once a paid order exists');
+    assertCh($hasPaidStore->hasPaidOrders() === ($hasPaidStore->countPaidOrders() > 0), 'hasPaidOrders mirrors the countPaidOrders() > 0 predicate');
+    assertCh($hasPaidStore->hasPaidOrders() === $hasPaidStore->hasPaidOrders(), 'hasPaidOrders is pure and deterministic for identical calls');
+    $hasPaidSnapshot = $hasPaidPdo->query('SELECT id, status, net_minor, vat_minor, gross_minor FROM channel_orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $hasPaidStore->hasPaidOrders();
+    assertCh(
+        $hasPaidPdo->query('SELECT id, status, net_minor, vat_minor, gross_minor FROM channel_orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) === $hasPaidSnapshot,
+        'hasPaidOrders performs zero SQLite row mutations'
+    );
+    $hasPaidPdo = null;
     $delegateDbPath = $tmp . '/count-paid-delegate.sqlite3';
     $delegateStore = new ChannelStore($delegateDbPath);
     $delegatePlan = ChannelConfig::findPlan('dsllm-lab');

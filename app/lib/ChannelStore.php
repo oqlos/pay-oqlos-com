@@ -175,6 +175,14 @@ SQL);
     }
 
     /**
+     * Read-only existence predicate delegating to countPaidOrders() > 0.
+     */
+    public function hasPaidOrders(): bool
+    {
+        return $this->countPaidOrders() > 0;
+    }
+
+    /**
      * Read-only count of channel_orders matching $status (0 on blank or unknown status).
      */
     public function countStatus(string $status): int
