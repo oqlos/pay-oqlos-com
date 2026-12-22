@@ -134,6 +134,15 @@ SQL);
         return (int)($row['order_count'] ?? 0);
     }
 
+    /**
+     * Read-only total row count across channel_orders without mutating SQLite rows.
+     */
+    public function countAllOrders(): int
+    {
+        $stmt = $this->pdo->query('SELECT COUNT(*) FROM channel_orders');
+        return $stmt !== false ? (int)$stmt->fetchColumn() : 0;
+    }
+
     public static function buildReceipt(array $order, array $cfg): array
     {
         $geo = json_decode((string)($order['geo_route_json'] ?? '{}'), true);

@@ -244,6 +244,15 @@ try {
         assertCh(ChannelAuth::maskEmail($badEmail) === '', 'maskEmail returns empty string for invalid email');
     }
 
+    // 1b+3+0. ChannelAuth::isValidCsrfFormat pure hex length gate (32..128 hex chars, no session_start)
+    assertCh(ChannelAuth::isValidCsrfFormat(str_repeat('a', 32)) === true, 'isValidCsrfFormat accepts 32-char lowercase hex');
+    assertCh(ChannelAuth::isValidCsrfFormat(bin2hex(random_bytes(24))) === true, 'isValidCsrfFormat accepts standard 48-hex CSRF token');
+    assertCh(ChannelAuth::isValidCsrfFormat(str_repeat('0123456789ABCDEF', 4)) === true, 'isValidCsrfFormat accepts uppercase hex');
+    assertCh(ChannelAuth::isValidCsrfFormat(str_repeat('f', 128)) === true, 'isValidCsrfFormat accepts 128-char hex');
+    foreach (['', str_repeat('a', 31), str_repeat('a', 129), str_repeat('g', 48), ' ' . str_repeat('a', 48), str_repeat('a', 48) . "\n"] as $badCsrf) {
+        assertCh(ChannelAuth::isValidCsrfFormat($badCsrf) === false, 'isValidCsrfFormat rejects invalid token');
+    }
+
     // 1b+3+1. ChannelAuth::buildPkceChallenge pure RFC 7636 S256 helper
     assertCh(
         ChannelAuth::buildPkceChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk') === 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
@@ -289,6 +298,7 @@ try {
 
     // 1b+4+1. ChannelStore::countCustomerOrders read-only case-insensitive customer order count
     $countStore = new ChannelStore($tmp . '/count-orders.sqlite');
+    assertCh($countStore->countAllOrders() === 0, 'countAllOrders returns 0 on an empty table');
     assertCh($countStore->countCustomerOrders('counter@example.pl') === 0, 'countCustomerOrders returns 0 on a store without orders');
     $countStore->createOrder(
         ['sub' => 'auth0|count-order-test', 'email' => 'counter@example.pl'],
@@ -302,6 +312,7 @@ try {
         ['external_order_id' => 'ord_count_order_0002'],
         ['route' => ['vat_bps' => 2300, 'country' => 'PL', 'selected_provider' => 'przelewy24']]
     );
+    assertCh($countStore->countAllOrders() === 2, 'countAllOrders returns 2 after two inserts');
     assertCh($countStore->countCustomerOrders('counter@example.pl') === 2, 'countCustomerOrders counts persisted rows across mixed-case customer_email values');
     assertCh($countStore->countCustomerOrders('COUNTER@EXAMPLE.PL') === 2, 'countCustomerOrders matches the email query case-insensitively');
     assertCh($countStore->countCustomerOrders('nobody@example.pl') === 0 && $countStore->countCustomerOrders('') === 0, 'countCustomerOrders returns 0 for unknown or empty emails');

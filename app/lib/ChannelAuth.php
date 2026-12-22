@@ -82,6 +82,15 @@ final class ChannelAuth
         }
     }
 
+    /**
+     * Pure CSRF token format validator: accepts 32..128 hexadecimal characters
+     * without touching PHP session state.
+     */
+    public static function isValidCsrfFormat(string $token): bool
+    {
+        return preg_match('/\A[0-9a-fA-F]{32,128}\z/', $token) === 1;
+    }
+
     private static function b64url(string $bin): string
     {
         return rtrim(strtr(base64_encode($bin), '+/', '-_'), '=');
