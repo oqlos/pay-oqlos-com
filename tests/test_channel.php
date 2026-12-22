@@ -293,6 +293,27 @@ try {
         str_contains($authSource, '!self::isValidCsrfFormat($sent)'),
         'requireCsrf guards incoming CSRF tokens with isValidCsrfFormat fast-fail check'
     );
+    assertCh(
+        str_contains($authSource, '!self::isValidStateToken($state)'),
+        'handleCallback guards incoming state tokens with isValidStateToken fast-fail check'
+    );
+    $validStateTok = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+    $preStateSess = session_status();
+    assertCh(
+        ChannelAuth::isValidStateToken($validStateTok) === true
+        && ChannelAuth::isValidStateToken(str_repeat('A', 43)) === true
+        && ChannelAuth::isValidStateToken(str_repeat('-_', 21) . 'a') === true
+        && ChannelAuth::isValidStateToken('') === false
+        && ChannelAuth::isValidStateToken(str_repeat('A', 42)) === false
+        && ChannelAuth::isValidStateToken(str_repeat('A', 44)) === false
+        && ChannelAuth::isValidStateToken(str_repeat('A', 42) . '=') === false
+        && ChannelAuth::isValidStateToken('+' . str_repeat('A', 42)) === false
+        && ChannelAuth::isValidStateToken('/' . str_repeat('A', 42)) === false
+        && ChannelAuth::isValidStateToken(' ' . str_repeat('A', 42)) === false
+        && ChannelAuth::isValidStateToken(str_repeat('A', 43) . "\n") === false
+        && session_status() === $preStateSess,
+        'ChannelAuth::isValidStateToken validates 43-char base64url tokens without starting session'
+    );
 
     // 1b+4. ChannelStore::hasOrder read-only existence check (true only for persisted order ids)
     $hasStore = new ChannelStore($tmp . '/has-order.sqlite');
@@ -361,6 +382,41 @@ try {
     assertCh(
         $countStore->getOrder('ord_count_order_0001') !== null && $countStore->countByStatus() === ['routed' => 2],
         'countCustomerOrders stays read-only and leaves persisted rows and status counts unchanged'
+    );
+    assertCh(
+        $countStore->countPaidOrders() === 0
+        && count($countStore->listRecentByStatus('routed', 1)) === 1
+        && ($countStore->listRecentByStatus('routed', 1)[0]['id'] ?? '') === 'ord_count_order_0002'
+        && $countStore->listRecentByStatus('') === []
+        && $countStore->listRecentByStatus('   ') === []
+        && $countStore->listRecentByStatus('unknown') === [],
+        'countPaidOrders and listRecentByStatus work cleanly on routed store without mutation'
+    );
+    $paidStatusDb = $tmp . '/paid-status-orders.sqlite';
+    $paidStatusStore = new ChannelStore($paidStatusDb);
+    $paidStatusStore->createOrder(
+        ['sub' => 'auth0|paid-test', 'email' => 'paid@example.pl'],
+        ChannelConfig::findPlan('dsllm-lab'),
+        ['external_order_id' => 'ord_paid_test_0001'],
+        ['route' => ['vat_bps' => 2300, 'country' => 'PL', 'selected_provider' => 'przelewy24']]
+    );
+    $paidStatusStore->createOrder(
+        ['sub' => 'auth0|paid-test', 'email' => 'paid@example.pl'],
+        ChannelConfig::findPlan('dsllm-sub'),
+        ['external_order_id' => 'ord_paid_test_0002'],
+        ['route' => ['vat_bps' => 2300, 'country' => 'PL', 'selected_provider' => 'stripe']]
+    );
+    assertCh($paidStatusStore->countPaidOrders() === 0, 'countPaidOrders returns 0 before paid transition');
+    $paidPdo = new PDO('sqlite:' . $paidStatusDb);
+    $paidPdo->exec("UPDATE channel_orders SET status = 'paid' WHERE id = 'ord_paid_test_0002'");
+    assertCh(
+        $paidStatusStore->countPaidOrders() === 1
+        && count($paidStatusStore->listRecentByStatus('paid', 10)) === 1
+        && ($paidStatusStore->listRecentByStatus('paid', 10)[0]['id'] ?? '') === 'ord_paid_test_0002'
+        && count($paidStatusStore->listRecentByStatus('routed', 10)) === 1
+        && ($paidStatusStore->listRecentByStatus('routed', 10)[0]['id'] ?? '') === 'ord_paid_test_0001'
+        && $paidStatusStore->countAllOrders() === 2,
+        'countPaidOrders and listRecentByStatus distinguish paid and routed rows without mutating data'
     );
     // 1c. healthz exposes plans_count and the oqlos.pay-channel/v1 schema id
     $healthzRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], [], $sessDir);

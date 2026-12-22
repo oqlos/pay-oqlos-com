@@ -158,6 +158,15 @@ SQL);
         return $stmt !== false ? (int)$stmt->fetchColumn() : 0;
     }
 
+    /**
+     * Read-only count of channel_orders rows with status='paid' without mutating rows.
+     */
+    public function countPaidOrders(): int
+    {
+        $stmt = $this->pdo->query("SELECT COUNT(*) FROM channel_orders WHERE status = 'paid'");
+        return $stmt !== false ? (int)$stmt->fetchColumn() : 0;
+    }
+
     public static function buildReceipt(array $order, array $cfg): array
     {
         $geo = json_decode((string)($order['geo_route_json'] ?? '{}'), true);
@@ -265,6 +274,25 @@ SQL);
     {
         $limit = max(1, min(self::MAX_LIST_LIMIT, $limit));
         $stmt = $this->pdo->prepare('SELECT * FROM channel_orders ORDER BY created_at DESC LIMIT :lim');
+        $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll() ?: [];
+    }
+
+    /**
+     * List the most recent orders matching $status newest-first with a bounded LIMIT (1..self::MAX_LIST_LIMIT).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listRecentByStatus(string $status, int $limit = 50): array
+    {
+        $clean = trim($status);
+        if ($clean === '') {
+            return [];
+        }
+        $limit = max(1, min(self::MAX_LIST_LIMIT, $limit));
+        $stmt = $this->pdo->prepare('SELECT * FROM channel_orders WHERE status = :st ORDER BY created_at DESC, rowid DESC LIMIT :lim');
+        $stmt->bindValue(':st', $clean, PDO::PARAM_STR);
         $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
         $stmt->execute();
         return $stmt->fetchAll() ?: [];

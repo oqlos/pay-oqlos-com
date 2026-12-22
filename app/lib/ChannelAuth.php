@@ -91,6 +91,15 @@ final class ChannelAuth
         return preg_match('/\A[0-9a-fA-F]{32,128}\z/', $token) === 1;
     }
 
+    /**
+     * Pure OIDC state token format validator: accepts exactly 43 unpadded
+     * base64url characters (RFC 4648 section 5) without touching session state.
+     */
+    public static function isValidStateToken(string $state): bool
+    {
+        return preg_match('/\A[A-Za-z0-9_-]{43}\z/', $state) === 1;
+    }
+
     private static function b64url(string $bin): string
     {
         return rtrim(strtr(base64_encode($bin), '+/', '-_'), '=');
@@ -252,7 +261,7 @@ final class ChannelAuth
             throw new RuntimeException('Sesja logowania wygasła.', 403);
         }
         $state = (string)($query['state'] ?? '');
-        if ($state === '' || !hash_equals((string)$flow['state'], $state)) {
+        if (!self::isValidStateToken($state) || !hash_equals((string)$flow['state'], $state)) {
             throw new RuntimeException('Nieprawidłowy parametr state.', 403);
         }
         if (!empty($query['error'])) {
