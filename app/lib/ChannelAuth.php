@@ -53,7 +53,7 @@ final class ChannelAuth
         }
         self::startSession();
         $u = $_SESSION['channel_user'] ?? null;
-        if (!is_array($u) || empty($u['sub']) || empty($u['email']) || ((int)($u['exp'] ?? 0)) < time()) {
+        if (!is_array($u) || empty($u['sub']) || empty($u['email']) || self::isSessionExpired($u, time())) {
             unset($_SESSION['channel_user']);
             return null;
         }
@@ -98,6 +98,16 @@ final class ChannelAuth
     public static function isValidStateToken(string $state): bool
     {
         return preg_match('/\A[A-Za-z0-9_-]{43}\z/', $state) === 1;
+    }
+
+    /**
+     * Pure session expiry gate for the channel_user record: expired when the
+     * integer exp claim (0 when absent or null) is strictly lower than $now.
+     * Mirrors the historical actor() check without touching session state.
+     */
+    public static function isSessionExpired(array $user, int $now): bool
+    {
+        return ((int)($user['exp'] ?? 0)) < $now;
     }
 
     private static function b64url(string $bin): string

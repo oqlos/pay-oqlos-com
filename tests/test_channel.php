@@ -249,6 +249,54 @@ try {
         assertCh(ChannelAuth::maskEmail($badEmail) === '', 'maskEmail returns empty string for invalid email');
     }
 
+    // 1b+3+1. ChannelAuth::isSessionExpired pure expiry gate + actor() wiring
+    $expNow = 1700000000;
+    assertCh(
+        ChannelAuth::isSessionExpired(['sub' => 'u1', 'email' => 'buyer@example.pl', 'exp' => $expNow - 1], $expNow) === true,
+        'isSessionExpired flags exp strictly earlier than now as expired'
+    );
+    assertCh(
+        ChannelAuth::isSessionExpired(['sub' => 'u1', 'email' => 'buyer@example.pl', 'exp' => $expNow], $expNow) === false,
+        'isSessionExpired keeps exp equal to now valid (strict less-than semantics)'
+    );
+    assertCh(
+        ChannelAuth::isSessionExpired(['sub' => 'u1', 'email' => 'buyer@example.pl', 'exp' => $expNow + 1], $expNow) === false,
+        'isSessionExpired keeps exp after now valid'
+    );
+    assertCh(
+        ChannelAuth::isSessionExpired(['sub' => 'u1', 'email' => 'buyer@example.pl'], $expNow) === true,
+        'isSessionExpired treats a missing exp claim as 0 and therefore expired'
+    );
+    assertCh(
+        ChannelAuth::isSessionExpired(['sub' => 'u1', 'email' => 'buyer@example.pl', 'exp' => null], $expNow) === true,
+        'isSessionExpired treats a null exp claim as 0 and therefore expired'
+    );
+    assertCh(
+        ChannelAuth::isSessionExpired(['sub' => 'u1', 'email' => 'buyer@example.pl', 'exp' => (string)($expNow + 500)], $expNow) === false,
+        'isSessionExpired casts numeric-string exp claims to int like the historical check'
+    );
+    assertCh(
+        ChannelAuth::isSessionExpired(['sub' => 'u1', 'email' => 'buyer@example.pl', 'exp' => -5], 1) === true,
+        'isSessionExpired flags negative exp claims as expired at positive now'
+    );
+    assertCh(
+        ChannelAuth::isSessionExpired([], 0) === false,
+        'isSessionExpired keeps the historical missing-exp edge case: default 0 is not below now 0'
+    );
+    assertCh(
+        ChannelAuth::isSessionExpired(['exp' => 100], 50) === ChannelAuth::isSessionExpired(['exp' => 100], 50),
+        'isSessionExpired is pure and deterministic for identical inputs'
+    );
+    $authLibSource = (string)file_get_contents(dirname(__DIR__) . '/app/lib/ChannelAuth.php');
+    assertCh(
+        str_contains($authLibSource, 'self::isSessionExpired($u, time())'),
+        'actor() delegates its expiry check to ChannelAuth::isSessionExpired with time()'
+    );
+    assertCh(
+        !str_contains($authLibSource, '((int)($u[\'exp\'] ?? 0)) < time()'),
+        'actor() no longer hand-rolls the inline exp-vs-time() comparison'
+    );
+
     // 1b+4. ChannelRouterClient::isValidChannelId pure lowercase slug gate for central router channels
     foreach (['pay-oqlos-com', 'abc', 'a1-b2-c3', 'oqlos', 'ch-42', str_repeat('a', 64)] as $validChannelId) {
         assertCh(ChannelRouterClient::isValidChannelId($validChannelId) === true, 'isValidChannelId accepts ' . json_encode($validChannelId));
