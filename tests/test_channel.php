@@ -224,6 +224,31 @@ try {
         assertCh(ChannelAuth::maskEmail($badEmail) === '', 'maskEmail returns empty string for invalid email');
     }
 
+    // 1b+3+1. ChannelAuth::buildPkceChallenge pure RFC 7636 S256 helper
+    assertCh(
+        ChannelAuth::buildPkceChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk') === 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+        'buildPkceChallenge matches the RFC 7636 Appendix B S256 test vector'
+    );
+    assertCh(
+        ChannelAuth::buildPkceChallenge('') === '47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU',
+        'buildPkceChallenge encodes sha256 of the empty verifier as unpadded base64url'
+    );
+    $pkceProbe = ChannelAuth::buildPkceChallenge('pay-oqlos-com-verifier-probe');
+    assertCh(preg_match('/\A[A-Za-z0-9_-]{43}\z/', $pkceProbe) === 1, 'buildPkceChallenge always yields 43 unpadded base64url chars');
+    assertCh(
+        !str_contains($pkceProbe, '=') && !str_contains($pkceProbe, '+') && !str_contains($pkceProbe, '/'),
+        'buildPkceChallenge strips padding and never emits standard base64 +/ characters'
+    );
+    assertCh(
+        ChannelAuth::buildPkceChallenge('probe') === ChannelAuth::buildPkceChallenge('probe'),
+        'buildPkceChallenge is pure and deterministic for identical verifiers'
+    );
+    $authSource = (string)file_get_contents(dirname(__DIR__) . '/app/lib/ChannelAuth.php');
+    assertCh(
+        str_contains($authSource, "'code_challenge' => self::buildPkceChallenge(\$verifier),"),
+        'beginLogin derives the OIDC code_challenge via the shared buildPkceChallenge helper'
+    );
+
     // 1b+4. ChannelStore::hasOrder read-only existence check (true only for persisted order ids)
     $hasStore = new ChannelStore($tmp . '/has-order.sqlite');
     assertCh($hasStore->hasOrder('') === false, 'hasOrder returns false for an empty order id');
