@@ -214,6 +214,19 @@ try {
         'formatMinorAmount is pure and deterministic for identical inputs'
     );
 
+    // 1c+1. ChannelConfig::hasPlans pure predicate delegating to countPlans() > 0
+    $configSource = (string)file_get_contents(dirname(__DIR__) . '/app/lib/ChannelConfig.php');
+    assertCh(
+        str_contains($configSource, 'return self::countPlans() > 0;'),
+        'hasPlans delegates its body to a single self::countPlans() > 0 expression'
+    );
+    assertCh(ChannelConfig::hasPlans() === true, 'hasPlans returns true while both checkout plans are configured');
+    assertCh(ChannelConfig::hasPlans() === (ChannelConfig::countPlans() > 0), 'hasPlans mirrors the countPlans() > 0 predicate');
+    assertCh(ChannelConfig::hasPlans() === ChannelConfig::hasPlans(), 'hasPlans is pure and deterministic for identical calls');
+    $hasPlansIdsBefore = ChannelConfig::planIds();
+    ChannelConfig::hasPlans();
+    assertCh(ChannelConfig::planIds() === $hasPlansIdsBefore, 'hasPlans performs zero mutations: plan ids stay identical after the call');
+
     // 1b+1. orders/create resolves plans via a single ChannelConfig::findPlan call and keeps the identical 422 on unknown plans
     $apiSource = (string)file_get_contents(dirname(__DIR__) . '/app/public/api.php');
     assertCh(

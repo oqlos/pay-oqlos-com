@@ -131,6 +131,14 @@ JSON;
     }
 
     /**
+     * Pure predicate: true when at least one checkout plan is configured.
+     */
+    public static function hasPlans(): bool
+    {
+        return self::countPlans() > 0;
+    }
+
+    /**
      * Pure accessor returning the first configured checkout plan, or null when plans() is empty.
      */
     public static function defaultPlan(): ?array
