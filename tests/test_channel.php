@@ -189,6 +189,26 @@ try {
         'isKnownPlan returns false for unknown, case-mismatched, padded or empty plan ids'
     );
 
+    // 1c. ChannelConfig::formatMinorAmount pure minor-units formatter (exactly 2 decimals + currency suffix)
+    assertCh(ChannelConfig::formatMinorAmount(290000) === '2900.00 PLN', 'formatMinorAmount formats the dsllm-lab net as 2900.00 PLN');
+    assertCh(ChannelConfig::formatMinorAmount(29900) === '299.00 PLN', 'formatMinorAmount keeps trailing zeros for whole amounts');
+    assertCh(ChannelConfig::formatMinorAmount(356700) === '3567.00 PLN', 'formatMinorAmount matches the receipt gross format without thousands separators');
+    assertCh(ChannelConfig::formatMinorAmount(5) === '0.05 PLN', 'formatMinorAmount pads cents with a leading zero');
+    assertCh(ChannelConfig::formatMinorAmount(0) === '0.00 PLN', 'formatMinorAmount formats zero as 0.00 PLN');
+    assertCh(ChannelConfig::formatMinorAmount(-150) === '-1.50 PLN', 'formatMinorAmount keeps the minus sign for negative minor units');
+    assertCh(ChannelConfig::formatMinorAmount(12345, 'EUR') === '123.45 EUR', 'formatMinorAmount honors an explicit currency code');
+    assertCh(ChannelConfig::formatMinorAmount(12345, 'eur') === '123.45 EUR', 'formatMinorAmount uppercases lowercase currency codes');
+    assertCh(ChannelConfig::formatMinorAmount(12345, ' pln ') === '123.45 PLN', 'formatMinorAmount trims whitespace around the currency code');
+    assertCh(ChannelConfig::formatMinorAmount(12345, '') === '123.45', 'formatMinorAmount omits the suffix for an empty currency');
+    assertCh(
+        ChannelConfig::formatMinorAmount(999999999) === '9999999.99 PLN',
+        'formatMinorAmount stays exact for large minor values via integer math'
+    );
+    assertCh(
+        ChannelConfig::formatMinorAmount(290000) === ChannelConfig::formatMinorAmount(290000),
+        'formatMinorAmount is pure and deterministic for identical inputs'
+    );
+
     // 1b+1. orders/create resolves plans via a single ChannelConfig::findPlan call and keeps the identical 422 on unknown plans
     $apiSource = (string)file_get_contents(dirname(__DIR__) . '/app/public/api.php');
     assertCh(

@@ -93,6 +93,19 @@ JSON;
     }
 
     /**
+     * Pure formatter for minor currency units: 290000 => "2900.00 PLN".
+     * Always exactly two decimal places, no thousands separators, integer math only.
+     */
+    public static function formatMinorAmount(int $minor, string $currency = 'PLN'): string
+    {
+        $abs = abs($minor);
+        $amount = sprintf('%s%d.%02d', $minor < 0 ? '-' : '', intdiv($abs, 100), $abs % 100);
+        $currency = trim(strtoupper($currency));
+
+        return $currency === '' ? $amount : $amount . ' ' . $currency;
+    }
+
+    /**
      * Ordered list of configured checkout plan identifiers matching plans().
      *
      * @return array<int, string>
