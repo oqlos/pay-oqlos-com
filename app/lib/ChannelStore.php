@@ -175,6 +175,20 @@ SQL);
         return $stmt !== false ? (int)$stmt->fetchColumn() : 0;
     }
 
+    /**
+     * Read-only count of channel_orders matching $status (0 on blank or unknown status).
+     */
+    public function countStatus(string $status): int
+    {
+        $clean = trim($status);
+        if ($clean === '') {
+            return 0;
+        }
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM channel_orders WHERE status = :st');
+        $stmt->execute([':st' => $clean]);
+        return (int)$stmt->fetchColumn();
+    }
+
     public static function buildReceipt(array $order, array $cfg): array
     {
         $geo = json_decode((string)($order['geo_route_json'] ?? '{}'), true);

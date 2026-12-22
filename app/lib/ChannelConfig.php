@@ -131,6 +131,15 @@ JSON;
     }
 
     /**
+     * Pure accessor returning the first configured checkout plan, or null when plans() is empty.
+     */
+    public static function defaultPlan(): ?array
+    {
+        $plans = self::plans();
+        return isset($plans[0]) && is_array($plans[0]) ? $plans[0] : null;
+    }
+
+    /**
      * Pure supported currency predicate: accepts PLN, EUR, USD case-insensitively after trim.
      */
     public static function isSupportedCurrency(string $currency): bool

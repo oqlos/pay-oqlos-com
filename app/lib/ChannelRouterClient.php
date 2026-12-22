@@ -51,6 +51,15 @@ final class ChannelRouterClient
     }
 
     /**
+     * Pure non-EU export country check: accepts valid 2-letter ISO-3166-1 alpha-2 codes outside EU-27.
+     */
+    public static function isExportCountry(string $countryCode): bool
+    {
+        $cc = strtoupper(trim($countryCode));
+        return preg_match('/^[A-Z]{2}$/', $cc) === 1 && !self::isEuCountry($cc);
+    }
+
+    /**
      * Pure channel id syntax gate for central router channels: accepts lowercase
      * slug syntax of alphanumeric segments joined by single hyphens (3..64 chars,
      * no leading/trailing/double hyphen, no side effects).

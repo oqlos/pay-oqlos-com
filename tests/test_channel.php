@@ -491,8 +491,13 @@ try {
         && ($paidStatusStore->listRecentByStatus('paid', 10)[0]['id'] ?? '') === 'ord_paid_test_0002'
         && count($paidStatusStore->listRecentByStatus('routed', 10)) === 1
         && ($paidStatusStore->listRecentByStatus('routed', 10)[0]['id'] ?? '') === 'ord_paid_test_0001'
+        && $paidStatusStore->countStatus('paid') === 1
+        && $paidStatusStore->countStatus('routed') === 1
+        && $paidStatusStore->countStatus('unknown') === 0
+        && $paidStatusStore->countStatus('') === 0
+        && $paidStatusStore->countStatus('   ') === 0
         && $paidStatusStore->countAllOrders() === 2,
-        'countPaidOrders and listRecentByStatus distinguish paid and routed rows without mutating data'
+        'countPaidOrders, countStatus, and listRecentByStatus distinguish paid and routed rows without mutating data'
     );
     // 1c. healthz exposes plans_count and the oqlos.pay-channel/v1 schema id
     $healthzRes = $invokeLocalPhp(dirname(__DIR__) . '/app/public/api.php', ['op' => 'healthz'], [], $sessDir);
@@ -504,8 +509,10 @@ try {
     assertCh(
         ($healthzJson['plans_count'] ?? null) === count(ChannelConfig::plans())
         && ChannelConfig::countPlans() === count(ChannelConfig::plans())
+        && ChannelConfig::defaultPlan() === ChannelConfig::plans()[0]
+        && (ChannelConfig::defaultPlan()['id'] ?? '') === 'dsllm-lab'
         && str_contains((string)file_get_contents(dirname(__DIR__) . '/app/public/api.php'), "'plans_count' => ChannelConfig::countPlans(),"),
-        'healthz exposes plans_count via ChannelConfig::countPlans() matching count(ChannelConfig::plans())'
+        'healthz exposes plans_count via ChannelConfig::countPlans() matching count(ChannelConfig::plans()) and defaultPlan returns dsllm-lab'
     );
     assertCh(
         ($healthzJson['schema'] ?? null) === 'oqlos.pay-channel/v1',
@@ -535,8 +542,18 @@ try {
         && ChannelRouterClient::isPolishCountry(' pl ') === true
         && ChannelRouterClient::isPolishCountry('DE') === false
         && ChannelRouterClient::isPolishCountry('') === false
+        && ChannelRouterClient::isExportCountry('US') === true
+        && ChannelRouterClient::isExportCountry('gb') === true
+        && ChannelRouterClient::isExportCountry(' ch ') === true
+        && ChannelRouterClient::isExportCountry('PL') === false
+        && ChannelRouterClient::isExportCountry('DE') === false
+        && ChannelRouterClient::isExportCountry('fr') === false
+        && ChannelRouterClient::isExportCountry('') === false
+        && ChannelRouterClient::isExportCountry('   ') === false
+        && ChannelRouterClient::isExportCountry('USA') === false
+        && ChannelRouterClient::isExportCountry('1A') === false
         && str_contains((string)file_get_contents(dirname(__DIR__) . '/app/lib/ChannelRouterClient.php'), 'if (self::isPolishCountry($cc)) {'),
-        'isPolishCountry handles PL cleanly and localGeoFallback delegates PL check to it'
+        'isPolishCountry and isExportCountry classify PL, EU-27, and global export ISO codes cleanly'
     );
 
     // 2. Geo fallback routing rules (PL / EU-27 VAT-UE / non-EU exports)
