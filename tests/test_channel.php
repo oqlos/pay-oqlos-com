@@ -307,6 +307,20 @@ try {
         $hasStore->getOrder('ord_has_order_0001') == $hasOrderRow && $hasStore->countByStatus() === ['routed' => 1],
         'hasOrder stays read-only and leaves the stored row and status counts unchanged'
     );
+    $intentRow = $hasStore->createOrder(
+        ['sub' => 'auth0|intent-test', 'email' => 'intent@example.pl'],
+        ChannelConfig::findPlan('dsllm-lab'),
+        ['external_order_id' => 'ord_find_intent_0001'],
+        ['route' => ['vat_bps' => 2300, 'country' => 'PL', 'selected_provider' => 'stripe'], 'intent' => ['id' => 'rpay_find_intent_0001']]
+    );
+    $foundIntent = $hasStore->findByIntentId('rpay_find_intent_0001');
+    assertCh(is_array($foundIntent) && ($foundIntent['id'] ?? '') === ($intentRow['id'] ?? ''), 'findByIntentId returns persisted row matching router_intent_id');
+    assertCh(
+        $hasStore->findByIntentId('') === null
+        && $hasStore->findByIntentId('   ') === null
+        && $hasStore->findByIntentId('rpay_missing_0000') === null,
+        'findByIntentId returns null for empty, blank, or unknown intent ids'
+    );
 
     // 1b+4+1. ChannelStore::countCustomerOrders read-only case-insensitive customer order count
     $countStore = new ChannelStore($tmp . '/count-orders.sqlite');

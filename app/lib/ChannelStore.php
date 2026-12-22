@@ -111,6 +111,21 @@ SQL);
     }
 
     /**
+     * Read-only lookup of a persisted order by its central router intent ID.
+     */
+    public function findByIntentId(string $intentId): ?array
+    {
+        $clean = trim($intentId);
+        if ($clean === '') {
+            return null;
+        }
+        $stmt = $this->pdo->prepare('SELECT * FROM channel_orders WHERE router_intent_id = :riid LIMIT 1');
+        $stmt->execute([':riid' => $clean]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
      * Read-only existence check: true when getOrder($orderId) finds a persisted row,
      * false for empty or unknown order IDs.
      */
