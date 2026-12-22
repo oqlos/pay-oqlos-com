@@ -121,4 +121,12 @@ JSON;
 
         return $ids;
     }
+
+    /**
+     * Pure supported currency predicate: accepts PLN, EUR, USD case-insensitively after trim.
+     */
+    public static function isSupportedCurrency(string $currency): bool
+    {
+        return in_array(strtoupper(trim($currency)), ['PLN', 'EUR', 'USD'], true);
+    }
 }

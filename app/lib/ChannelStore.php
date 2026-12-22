@@ -242,6 +242,21 @@ SQL);
     }
 
     /**
+     * Read-only lookup returning the newest order row matched case-insensitively on customer_email, or null.
+     */
+    public function findLatestByCustomer(string $email): ?array
+    {
+        $clean = trim($email);
+        if ($clean === '') {
+            return null;
+        }
+        $stmt = $this->pdo->prepare('SELECT * FROM channel_orders WHERE lower(customer_email) = lower(:e) ORDER BY created_at DESC, rowid DESC LIMIT 1');
+        $stmt->execute([':e' => $clean]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
+    /**
      * List the most recent orders across all customers newest-first with a bounded LIMIT (1..self::MAX_LIST_LIMIT).
      *
      * @return array<int, array<string, mixed>>

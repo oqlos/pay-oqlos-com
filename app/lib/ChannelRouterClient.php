@@ -94,7 +94,7 @@ final class ChannelRouterClient
                 'legal_name' => 'prototypowanie.pl',
                 'country' => 'PL',
             ],
-            'currency' => strtoupper($currency ?: 'PLN'),
+            'currency' => self::normalizeCurrency($currency),
             'vat_bps' => $vatBps,
             'vat_rule' => $vatRule,
             'provider_order' => $order,

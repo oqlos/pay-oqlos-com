@@ -330,6 +330,7 @@ try {
     $countStore = new ChannelStore($tmp . '/count-orders.sqlite');
     assertCh($countStore->countAllOrders() === 0, 'countAllOrders returns 0 on an empty table');
     assertCh($countStore->countCustomerOrders('counter@example.pl') === 0, 'countCustomerOrders returns 0 on a store without orders');
+    assertCh($countStore->findLatestByCustomer('counter@example.pl') === null, 'findLatestByCustomer returns null on a store without orders');
     $countStore->createOrder(
         ['sub' => 'auth0|count-order-test', 'email' => 'counter@example.pl'],
         ChannelConfig::findPlan('dsllm-lab'),
@@ -343,6 +344,17 @@ try {
         ['route' => ['vat_bps' => 2300, 'country' => 'PL', 'selected_provider' => 'przelewy24']]
     );
     assertCh($countStore->countAllOrders() === 2, 'countAllOrders returns 2 after two inserts');
+    $latestCustOrder = $countStore->findLatestByCustomer('COUNTER@EXAMPLE.PL');
+    $latestTrimOrder = $countStore->findLatestByCustomer('  counter@example.pl ');
+    assertCh(
+        is_array($latestCustOrder) && ($latestCustOrder['id'] ?? '') === 'ord_count_order_0002'
+        && is_array($latestTrimOrder) && ($latestTrimOrder['id'] ?? '') === 'ord_count_order_0002'
+        && $countStore->findLatestByCustomer('') === null
+        && $countStore->findLatestByCustomer('   ') === null
+        && $countStore->findLatestByCustomer('nobody@example.pl') === null
+        && $countStore->countAllOrders() === 2,
+        'findLatestByCustomer returns newest customer order case-insensitively without mutating rows'
+    );
     assertCh($countStore->countCustomerOrders('counter@example.pl') === 2, 'countCustomerOrders counts persisted rows across mixed-case customer_email values');
     assertCh($countStore->countCustomerOrders('COUNTER@EXAMPLE.PL') === 2, 'countCustomerOrders matches the email query case-insensitively');
     assertCh($countStore->countCustomerOrders('nobody@example.pl') === 0 && $countStore->countCustomerOrders('') === 0, 'countCustomerOrders returns 0 for unknown or empty emails');
@@ -461,6 +473,18 @@ try {
         && ChannelRouterClient::normalizeCurrency('12A') === 'PLN'
         && ChannelRouterClient::normalizeCurrency('PL$') === 'PLN',
         'ChannelRouterClient::normalizeCurrency normalizes valid 3-letter ISO-4217 codes and defaults invalid inputs to PLN'
+    );
+    foreach (['PLN', 'eur', ' usd ', 'EUR', 'USD'] as $okCurr) {
+        assertCh(ChannelConfig::isSupportedCurrency($okCurr) === true, 'isSupportedCurrency accepts: ' . json_encode($okCurr));
+    }
+    foreach (['', '   ', 'GBP', 'CHF', 'PL', 'PLN1'] as $badCurr) {
+        assertCh(ChannelConfig::isSupportedCurrency($badCurr) === false, 'isSupportedCurrency rejects: ' . json_encode($badCurr));
+    }
+    assertCh(
+        str_contains((string)file_get_contents(dirname(__DIR__) . '/app/lib/ChannelRouterClient.php'), "'currency' => self::normalizeCurrency(\$currency),")
+        && ChannelRouterClient::localGeoFallback('PL', 'payment', ' eur ', '')['currency'] === 'EUR'
+        && ChannelRouterClient::localGeoFallback('PL', 'payment', 'bad!', '')['currency'] === 'PLN',
+        'localGeoFallback normalizes currency via ChannelRouterClient::normalizeCurrency'
     );
 
     // 2a+1. ChannelStore::countByStatus: status => int counts across channel_orders
