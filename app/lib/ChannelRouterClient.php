@@ -42,6 +42,18 @@ final class ChannelRouterClient
         return in_array(strtoupper(trim($countryCode)), self::supportedEuCountries(), true);
     }
 
+    /**
+     * Pure channel id syntax gate for central router channels: accepts lowercase
+     * slug syntax of alphanumeric segments joined by single hyphens (3..64 chars,
+     * no leading/trailing/double hyphen, no side effects).
+     */
+    public static function isValidChannelId(string $channelId): bool
+    {
+        $len = strlen($channelId);
+        return $len >= 3 && $len <= 64
+            && preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/D', $channelId) === 1;
+    }
+
     public static function sign(string $ts, string $raw, string $secret): string
     {
         return hash_hmac('sha256', $ts . '.' . $raw, $secret);

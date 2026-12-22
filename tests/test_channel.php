@@ -244,6 +244,18 @@ try {
         assertCh(ChannelAuth::maskEmail($badEmail) === '', 'maskEmail returns empty string for invalid email');
     }
 
+    // 1b+4. ChannelRouterClient::isValidChannelId pure lowercase slug gate for central router channels
+    foreach (['pay-oqlos-com', 'abc', 'a1-b2-c3', 'oqlos', 'ch-42', str_repeat('a', 64)] as $validChannelId) {
+        assertCh(ChannelRouterClient::isValidChannelId($validChannelId) === true, 'isValidChannelId accepts ' . json_encode($validChannelId));
+    }
+    foreach (['', 'ab', str_repeat('a', 65), 'Pay-Oqlos-Com', 'PAY-OQLOS-COM', 'pay_oqlos_com', '-pay', 'pay-', 'pay--oqlos', ' pay-oqlos-com', 'pay-oqlos-com ', "pay-oqlos-com\n", 'pay.oqlos.com', 'pay/oqlos', 'zażółć'] as $badChannelId) {
+        assertCh(ChannelRouterClient::isValidChannelId($badChannelId) === false, 'isValidChannelId rejects ' . json_encode($badChannelId));
+    }
+    assertCh(
+        ChannelRouterClient::isValidChannelId('pay-oqlos-com') === ChannelRouterClient::isValidChannelId('pay-oqlos-com'),
+        'isValidChannelId is pure and deterministic for identical inputs'
+    );
+
     // 1b+3+0. ChannelAuth::isValidCsrfFormat pure hex length gate (32..128 hex chars, no session_start)
     assertCh(ChannelAuth::isValidCsrfFormat(str_repeat('a', 32)) === true, 'isValidCsrfFormat accepts 32-char lowercase hex');
     assertCh(ChannelAuth::isValidCsrfFormat(bin2hex(random_bytes(24))) === true, 'isValidCsrfFormat accepts standard 48-hex CSRF token');
