@@ -433,6 +433,13 @@ try {
     assertCh($countStore->countCustomerOrders('COUNTER@EXAMPLE.PL') === 2, 'countCustomerOrders matches the email query case-insensitively');
     assertCh($countStore->countCustomerOrders('nobody@example.pl') === 0 && $countStore->countCustomerOrders('') === 0, 'countCustomerOrders returns 0 for unknown or empty emails');
     assertCh(
+        $countStore->hasCustomerOrders('counter@example.pl') === true
+        && $countStore->hasCustomerOrders('COUNTER@EXAMPLE.PL') === true
+        && $countStore->hasCustomerOrders('nobody@example.pl') === false
+        && $countStore->hasCustomerOrders('') === false,
+        'hasCustomerOrders matches customer email case-insensitively and returns false when absent'
+    );
+    assertCh(
         $countStore->getOrder('ord_count_order_0001') !== null && $countStore->countByStatus() === ['routed' => 2],
         'countCustomerOrders stays read-only and leaves persisted rows and status counts unchanged'
     );
@@ -479,8 +486,10 @@ try {
         'healthz returns 200 with an ok=true JSON payload'
     );
     assertCh(
-        ($healthzJson['plans_count'] ?? null) === count(ChannelConfig::plans()),
-        'healthz exposes plans_count equal to count(ChannelConfig::plans())'
+        ($healthzJson['plans_count'] ?? null) === count(ChannelConfig::plans())
+        && ChannelConfig::countPlans() === count(ChannelConfig::plans())
+        && str_contains((string)file_get_contents(dirname(__DIR__) . '/app/public/api.php'), "'plans_count' => ChannelConfig::countPlans(),"),
+        'healthz exposes plans_count via ChannelConfig::countPlans() matching count(ChannelConfig::plans())'
     );
     assertCh(
         ($healthzJson['schema'] ?? null) === 'oqlos.pay-channel/v1',
@@ -504,6 +513,14 @@ try {
     assertCh(
         count(ChannelRouterClient::supportedEuCountries()) === 27,
         'isEuCountry stays pure and leaves supportedEuCountries unchanged (EU-27 including PL)'
+    );
+    assertCh(
+        ChannelRouterClient::isPolishCountry('PL') === true
+        && ChannelRouterClient::isPolishCountry(' pl ') === true
+        && ChannelRouterClient::isPolishCountry('DE') === false
+        && ChannelRouterClient::isPolishCountry('') === false
+        && str_contains((string)file_get_contents(dirname(__DIR__) . '/app/lib/ChannelRouterClient.php'), 'if (self::isPolishCountry($cc)) {'),
+        'isPolishCountry handles PL cleanly and localGeoFallback delegates PL check to it'
     );
 
     // 2. Geo fallback routing rules (PL / EU-27 VAT-UE / non-EU exports)

@@ -150,6 +150,14 @@ SQL);
     }
 
     /**
+     * Read-only existence predicate delegating to countCustomerOrders($email) > 0.
+     */
+    public function hasCustomerOrders(string $email): bool
+    {
+        return $this->countCustomerOrders($email) > 0;
+    }
+
+    /**
      * Read-only total row count across channel_orders without mutating SQLite rows.
      */
     public function countAllOrders(): int

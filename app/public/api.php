@@ -65,7 +65,7 @@ try {
             'domain' => $cfg['domain'],
             'auth_required' => true,
             'router_api_url' => $cfg['router_api_url'],
-            'plans_count' => count(ChannelConfig::plans()),
+            'plans_count' => ChannelConfig::countPlans(),
             'schema' => 'oqlos.pay-channel/v1',
         ]);
     }

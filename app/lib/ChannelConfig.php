@@ -123,6 +123,14 @@ JSON;
     }
 
     /**
+     * Pure count of configured checkout plans.
+     */
+    public static function countPlans(): int
+    {
+        return count(self::plans());
+    }
+
+    /**
      * Pure supported currency predicate: accepts PLN, EUR, USD case-insensitively after trim.
      */
     public static function isSupportedCurrency(string $currency): bool

@@ -43,6 +43,14 @@ final class ChannelRouterClient
     }
 
     /**
+     * Pure country check for Poland ('PL'), case-insensitive after trim.
+     */
+    public static function isPolishCountry(string $countryCode): bool
+    {
+        return strtoupper(trim($countryCode)) === 'PL';
+    }
+
+    /**
      * Pure channel id syntax gate for central router channels: accepts lowercase
      * slug syntax of alphanumeric segments joined by single hyphens (3..64 chars,
      * no leading/trailing/double hyphen, no side effects).
@@ -64,7 +72,7 @@ final class ChannelRouterClient
         $cc = strtoupper(trim($country)) ?: 'PL';
         $normMode = $mode === 'subscription' ? 'subscription' : 'payment';
         $cleanVat = strtoupper((string)preg_replace('/[\s-]+/', '', trim($vatId)));
-        if ($cc === 'PL') {
+        if (self::isPolishCountry($cc)) {
             $region = 'PL';
             $vatBps = 2300;
             $vatRule = 'PL VAT 23%';
