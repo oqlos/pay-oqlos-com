@@ -71,7 +71,7 @@ final class ChannelRouterClient
             $order = $normMode === 'subscription'
                 ? ['stripe', 'przelewy24', 'tpay', 'payu', 'bank_transfer', 'sandbox']
                 : ['przelewy24', 'tpay', 'payu', 'stripe', 'bank_transfer', 'sandbox'];
-        } elseif (in_array($cc, self::EU_COUNTRIES, true)) {
+        } elseif (self::isEuCountry($cc)) {
             $region = 'EU';
             $hasVat = preg_match('/^[A-Z]{2}[A-Z0-9]{6,14}$/', $cleanVat) === 1;
             $vatBps = $hasVat ? 0 : 2300;

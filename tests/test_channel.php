@@ -289,6 +289,10 @@ try {
         str_contains($authSource, "'code_challenge' => self::buildPkceChallenge(\$verifier),"),
         'beginLogin derives the OIDC code_challenge via the shared buildPkceChallenge helper'
     );
+    assertCh(
+        str_contains($authSource, '!self::isValidCsrfFormat($sent)'),
+        'requireCsrf guards incoming CSRF tokens with isValidCsrfFormat fast-fail check'
+    );
 
     // 1b+4. ChannelStore::hasOrder read-only existence check (true only for persisted order ids)
     $hasStore = new ChannelStore($tmp . '/has-order.sqlite');
@@ -420,6 +424,15 @@ try {
             "{$exportCc} non-EU export 0% via prototypowanie-pl-global"
         );
     }
+    assertCh(
+        str_contains((string)file_get_contents(dirname(__DIR__) . '/app/lib/ChannelRouterClient.php'), 'elseif (self::isEuCountry($cc))'),
+        'localGeoFallback delegates EU-27 membership check to ChannelRouterClient::isEuCountry'
+    );
+    $trimmedDeRoute = ChannelRouterClient::localGeoFallback(' de ', 'subscription', 'EUR', 'DE123456789');
+    assertCh(
+        $trimmedDeRoute['region'] === 'EU' && $trimmedDeRoute['vat_bps'] === 0,
+        'localGeoFallback recognizes trimmed lowercase EU country code via isEuCountry'
+    );
 
     // 2a. supportedEuCountries(): sorted EU-27 ISO-2 codes
     $euCountries = ChannelRouterClient::supportedEuCountries();
@@ -1122,6 +1135,22 @@ PHP
         ['REQUEST_METHOD' => 'POST', 'HTTP_COOKIE' => 'pay_pay_oqlos_com=' . $cliSid]
     );
     assertCh($cliPostRoute['status'] === 403, 'authenticated CLI POST /api.php?op=route without CSRF returns 403');
+    $cliPostBadCsrf = $invokeLocalPhp(
+        dirname(__DIR__) . '/app/public/api.php',
+        ['op' => 'orders/create'],
+        $cliEnv,
+        $sessDir,
+        [
+            'REQUEST_METHOD' => 'POST',
+            'HTTP_COOKIE' => 'pay_pay_oqlos_com=' . $cliSid,
+            'HTTP_X_PAY_CHANNEL' => '1',
+            'HTTP_X_CSRF' => 'not-hex-short',
+        ]
+    );
+    assertCh(
+        $cliPostBadCsrf['status'] === 403 && str_contains((string)$cliPostBadCsrf['body'], 'Nieprawidłowy token CSRF.'),
+        'authenticated CLI POST /api.php?op=orders/create with malformed CSRF returns 403'
+    );
     $cliGetRoute = $invokeLocalPhp(
         dirname(__DIR__) . '/app/public/api.php',
         ['op' => 'route', 'country' => 'PL', 'mode' => 'subscription', 'currency' => 'PLN'],
