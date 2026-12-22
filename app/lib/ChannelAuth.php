@@ -101,6 +101,15 @@ final class ChannelAuth
     }
 
     /**
+     * Pure RFC 7636 PKCE code verifier syntax validator: accepts 43..128
+     * unreserved characters [A-Za-z0-9._~-] without touching session state.
+     */
+    public static function isValidPkceVerifier(string $verifier): bool
+    {
+        return preg_match('/\A[A-Za-z0-9._~-]{43,128}\z/', $verifier) === 1;
+    }
+
+    /**
      * Pure session expiry gate for the channel_user record: expired when the
      * integer exp claim (0 when absent or null) is strictly lower than $now.
      * Mirrors the historical actor() check without touching session state.

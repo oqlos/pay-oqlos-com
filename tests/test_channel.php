@@ -249,6 +249,22 @@ try {
         assertCh(ChannelAuth::maskEmail($badEmail) === '', 'maskEmail returns empty string for invalid email');
     }
 
+    // 1b+3+0. ChannelAuth::isValidPkceVerifier pure RFC 7636 verifier syntax gate (43..128 unreserved [A-Za-z0-9._~-] chars)
+    foreach ([str_repeat('a', 43), str_repeat('a', 128), str_repeat('a.b~_-', 7) . 'x', 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'] as $goodVerifier) {
+        assertCh(ChannelAuth::isValidPkceVerifier($goodVerifier) === true, 'isValidPkceVerifier accepts ' . json_encode($goodVerifier));
+    }
+    assertCh(
+        ChannelAuth::isValidPkceVerifier(rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=')) === true,
+        'isValidPkceVerifier accepts the b64url(random_bytes(48)) verifier shape produced by beginLogin'
+    );
+    assertCh(
+        ChannelAuth::isValidPkceVerifier(str_repeat('a', 64)) === ChannelAuth::isValidPkceVerifier(str_repeat('a', 64)),
+        'isValidPkceVerifier is pure and deterministic for identical inputs'
+    );
+    foreach (['', str_repeat('a', 42), str_repeat('a', 129), str_repeat('a', 42) . '=', str_repeat('a', 42) . '+', str_repeat('a', 42) . '/', str_repeat('a', 42) . ' ', "aaa\n" . str_repeat('b', 39), 'a' . str_repeat('b', 41) . "\0"] as $badVerifier) {
+        assertCh(ChannelAuth::isValidPkceVerifier($badVerifier) === false, 'isValidPkceVerifier rejects ' . json_encode($badVerifier));
+    }
+
     // 1b+3+1. ChannelAuth::isSessionExpired pure expiry gate + actor() wiring
     $expNow = 1700000000;
     assertCh(
