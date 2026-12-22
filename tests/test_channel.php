@@ -22,7 +22,12 @@ function assertCh(bool $cond, string $msg): void
     }
 }
 
-$routerRepo = '/home/tom/github/prototypowanie/api-prototypowanie-pl';
+$routerRepo = getenv('PROTOTYPOWANIE_ROUTER_REPO') ?: (
+    is_dir(dirname(__DIR__, 2) . '/prototypowanie/api-prototypowanie-pl/app/public')
+        ? dirname(__DIR__, 2) . '/prototypowanie/api-prototypowanie-pl'
+        : '/home/tom/github/prototypowanie/api-prototypowanie-pl'
+);
+$hasRouterRepo = is_dir($routerRepo . '/app/public');
 $tmp = (getenv('TMPDIR') ?: sys_get_temp_dir()) . '/pay-oqlos-com-test-' . bin2hex(random_bytes(4));
 $sessDir = $tmp . '/sess';
 mkdir($sessDir, 0700, true);
@@ -610,6 +615,9 @@ try {
         $chPort = 18982;
     }
 
+    if (!$hasRouterRepo) {
+        echo "SKIP cross-repo api-prototypowanie-pl E2E (PROTOTYPOWANIE_ROUTER_REPO not present); unit tests passed\n";
+    } else {
     file_put_contents($routerCfgFile, "<?php\nreturn " . var_export([
         'base_url' => "http://127.0.0.1:{$routerPort}",
         'db_path' => $routerDbFile,
@@ -1226,6 +1234,7 @@ PHP
     );
 
     echo "PASS oqlos/pay-oqlos-com auth-only gate, PersonAuth client, and api.prototypowanie.pl routing\n";
+    }
 } finally {
     array_map('unlink', glob($sessDir . '/*') ?: []);
     @rmdir($sessDir);
