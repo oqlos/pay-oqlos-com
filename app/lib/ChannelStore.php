@@ -167,12 +167,11 @@ SQL);
     }
 
     /**
-     * Read-only count of channel_orders rows with status='paid' without mutating rows.
+     * Read-only count of channel_orders rows with status='paid' delegating to countStatus('paid').
      */
     public function countPaidOrders(): int
     {
-        $stmt = $this->pdo->query("SELECT COUNT(*) FROM channel_orders WHERE status = 'paid'");
-        return $stmt !== false ? (int)$stmt->fetchColumn() : 0;
+        return $this->countStatus('paid');
     }
 
     /**

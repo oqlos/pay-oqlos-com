@@ -229,6 +229,34 @@ try {
         'orders/create keeps the identical 422 Nieznany plan response for unknown plan ids'
     );
 
+    // 1b+1+1. ChannelStore::countPaidOrders delegates to countStatus('paid') with identical returns and zero SQLite mutations
+    $storeSource = (string)file_get_contents(dirname(__DIR__) . '/app/lib/ChannelStore.php');
+    assertCh(
+        str_contains($storeSource, "return \$this->countStatus('paid');"),
+        "countPaidOrders delegates its body to a single \$this->countStatus('paid') call"
+    );
+    assertCh(
+        !str_contains($storeSource, "WHERE status = 'paid'"),
+        'countPaidOrders no longer hand-rolls a raw paid-status SQL query'
+    );
+    $delegateDbPath = $tmp . '/count-paid-delegate.sqlite3';
+    $delegateStore = new ChannelStore($delegateDbPath);
+    $delegatePlan = ChannelConfig::findPlan('dsllm-lab');
+    $delegateActor = ['sub' => 'auth0|count-paid', 'email' => 'count-paid@example.pl'];
+    for ($i = 0; $i < 2; $i++) {
+        $delegateStore->createOrder($delegateActor, $delegatePlan, ['external_order_id' => 'ch_delegate_' . $i], ['route' => ['country' => 'PL']]);
+    }
+    $delegatePdo = new PDO('sqlite:' . $delegateDbPath);
+    $delegatePdo->exec("UPDATE channel_orders SET status = 'paid' WHERE id = 'ch_delegate_0'");
+    assertCh(
+        $delegateStore->countPaidOrders() === 1 && $delegateStore->countPaidOrders() === $delegateStore->countStatus('paid'),
+        "countPaidOrders returns the same int as countStatus('paid') for a mixed paid/routed table"
+    );
+    assertCh(
+        $delegateStore->countAllOrders() === 2 && $delegateStore->countByStatus() === ['paid' => 1, 'routed' => 1],
+        'countPaidOrders performs zero SQLite mutations: seeded rows keep their statuses after the count'
+    );
+
     // 1b+2. ChannelAuth::isSafeOrderId: pure identifier gate ([A-Za-z0-9_-], length 4..64)
     foreach (['ord_0123456789abcdef', 'rpay_0123456789abcdef0123', 'ab_-', 'CH_list-0042', str_repeat('a', 64)] as $safeId) {
         assertCh(ChannelAuth::isSafeOrderId($safeId) === true, 'isSafeOrderId accepts ' . json_encode($safeId));
